@@ -3,6 +3,7 @@ package services
 import (
 	"time"
 	"trimly/internal/dto"
+	"trimly/internal/models"
 
 	"gorm.io/gorm"
 )
@@ -132,4 +133,40 @@ func (s *ReportService) GetExpiringProducts(tenantID, branchID uint, days int) (
 	}
 
 	return results, nil
+}
+
+// GetStockMovements returns stock movement history with filters
+func (s *ReportService) GetStockMovements(tenantID, branchID, productID uint, movementType, startDate, endDate string, page, limit int) ([]models.StockMovement, int64, error) {
+	var movements []models.StockMovement
+	var total int64
+
+	query := s.db.Model(&models.StockMovement{}).
+		Where("tenant_id = ?", tenantID)
+
+	if branchID > 0 {
+		query = query.Where("branch_id = ?", branchID)
+	}
+	if productID > 0 {
+		query = query.Where("product_id = ?", productID)
+	}
+	if movementType != "" {
+		query = query.Where("type = ?", movementType)
+	}
+	if startDate != "" {
+		query = query.Where("created_at >= ?", startDate)
+	}
+	if endDate != "" {
+		query = query.Where("created_at <= ?", endDate)
+	}
+
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	offset := (page - 1) * limit
+	if err := query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&movements).Error; err != nil {
+		return nil, 0, err
+	}
+
+	return movements, total, nil
 }
