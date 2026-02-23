@@ -1,16 +1,17 @@
 package controllers
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"strconv"
+
 	"trimly/internal/common"
 	"trimly/internal/dto"
 	"trimly/internal/middleware"
 	"trimly/internal/models"
 	"trimly/internal/services"
 	"trimly/internal/utils"
-
-	"log"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -51,10 +52,6 @@ func (ctrl *StockMovementController) Create(c *gin.Context) {
 		}
 	}()
 
-	// Determine source and destination branch IDs (nil for manual movements)
-	var sourceBranchID *uint
-	var destBranchID *uint
-
 	// Apply stock movement using the injected service
 	err := ctrl.inventoryService.ApplyStockMovement(
 		tx,
@@ -67,12 +64,14 @@ func (ctrl *StockMovementController) Create(c *gin.Context) {
 		req.Note,
 		req.ReferenceType,
 		req.ReferenceID,
-		sourceBranchID,
-		destBranchID,
+		nil, // sourceBranchID - nil for manual movements
+		nil, // destBranchID - nil for manual movements
 	)
 
 	if err != nil {
-		tx.Rollback()
+		if err := tx.Rollback().Error; err != nil && !errors.Is(err, gorm.ErrInvalidTransaction) {
+			log.Printf("[StockMovement Create] Rollback error: %v", err)
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -89,15 +88,26 @@ func (ctrl *StockMovementController) Create(c *gin.Context) {
 
 func (ctrl *StockMovementController) List(c *gin.Context) {
 	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
-	db := middleware.GetDB(c).Session(&gorm.Session{NewDB: true}) // Tambah reset session untuk clear preload/order
+	db := middleware.GetDB(c).Session(&gorm.Session{NewDB: true}) // Reset session to clear preload/order
 
 	productIDStr := c.Query("product_id")
 	branchIDStr := c.Query("branch_id")
 	pageStr := c.DefaultQuery("page", "1")
 	limitStr := c.DefaultQuery("limit", "10")
 
-	page, _ := strconv.Atoi(pageStr)
-	limit, _ := strconv.Atoi(limitStr)
+	// Validate and parse pagination parameters
+	page, err := strconv.Atoi(pageStr)
+	if err != nil || page <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid page number"})
+		return
+	}
+
+	limit, err := strconv.Atoi(limitStr)
+	if err != nil || limit <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid limit number"})
+		return
+	}
+
 	offset := (page - 1) * limit
 
 	var movements []models.StockMovement
@@ -107,21 +117,29 @@ func (ctrl *StockMovementController) List(c *gin.Context) {
 		Where("tenant_id = ?", claims.TenantID)
 
 	if productIDStr != "" {
-		productID, _ := strconv.ParseUint(productIDStr, 10, 32)
+		productID, err := strconv.ParseUint(productIDStr, 10, 32)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid product_id parameter"})
+			return
+		}
 		query = query.Where("product_id = ?", productID)
 	}
 	if branchIDStr != "" {
-		branchID, _ := strconv.ParseUint(branchIDStr, 10, 32)
+		branchID, err := strconv.ParseUint(branchIDStr, 10, 32)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid branch_id parameter"})
+			return
+		}
 		query = query.Where("branch_id = ?", branchID)
 	}
 
-	if err := query.Count(&total).Error; err != nil { // Split Count dan Find untuk isolate
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal hitung total"})
+	if err := query.Count(&total).Error; err != nil { // Split Count and Find to isolate
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to count total movements"})
 		return
 	}
 
 	if err := query.Limit(limit).Offset(offset).Order("created_at desc").Find(&movements).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mengambil stock movements", "details": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve stock movements", "details": err.Error()})
 		return
 	}
 
