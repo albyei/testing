@@ -36,7 +36,7 @@ func SetupRoutes(r *gin.Engine) {
 	staffShiftCtrl := &controllers.StaffShiftController{}
 	roleCtrl := &controllers.RoleController{}
 	transactionCtrl := &controllers.TransactionController{
-		TransactionService: services.NewTransactionService(),
+		TransactionService: services.NewTransactionService(nil),
 	}
 	superAdminCtrl := controllers.NewSuperAdminController()
 

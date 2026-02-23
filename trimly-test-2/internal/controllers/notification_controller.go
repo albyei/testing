@@ -38,7 +38,7 @@ func (ctrl *NotificationController) List(c *gin.Context) {
 		return
 	}
 
-	limit, err = strconv.Atoi(limitStr)
+	limit, err := strconv.Atoi(limitStr)
 	if err != nil {
 		utils.RespondError(c, http.StatusBadRequest, "Parameter batas tidak valid")
 		return
@@ -56,15 +56,15 @@ func (ctrl *NotificationController) List(c *gin.Context) {
 	}
 
 	var responses []dto.NotificationResponse
-	for _, notif := range notifications {
+	for _, notification := range notifications {
 		responses = append(responses, dto.NotificationResponse{
-			ID:        notif.ID,
-			Type:      notif.Type,
-			Title:     notif.Title,
-			Message:   notif.Message,
-			IsRead:    notif.IsRead,
-			ReadAt:    notif.ReadAt,
-			CreatedAt: notif.CreatedAt,
+			ID:        notification.ID,
+			Type:      notification.Type,
+			Title:     notification.Title,
+			Message:   notification.Message,
+			IsRead:    notification.IsRead,
+			ReadAt:    notification.ReadAt,
+			CreatedAt: notification.CreatedAt,
 		})
 	}
 
