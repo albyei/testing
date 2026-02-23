@@ -7,7 +7,6 @@ import (
 	"trimly/internal/common"
 	"trimly/internal/dto"
 	"trimly/internal/middleware"
-	"trimly/internal/models"
 	"trimly/internal/services"
 	"trimly/internal/utils"
 
@@ -33,8 +32,18 @@ func (ctrl *NotificationController) List(c *gin.Context) {
 	limitStr := c.DefaultQuery("limit", "10")
 	unreadOnlyStr := c.DefaultQuery("unread_only", "false")
 
-	page, _ := strconv.Atoi(pageStr)
-	limit, _ := strconv.Atoi(limitStr)
+	page, err := strconv.Atoi(pageStr)
+	if err != nil {
+		utils.RespondError(c, http.StatusBadRequest, "Parameter halaman tidak valid")
+		return
+	}
+
+	limit, err = strconv.Atoi(limitStr)
+	if err != nil {
+		utils.RespondError(c, http.StatusBadRequest, "Parameter batas tidak valid")
+		return
+	}
+
 	unreadOnly := unreadOnlyStr == "true"
 
 	notifications, total, err := ctrl.notificationService.
