@@ -66,3 +66,35 @@ func (s *ReportService) GetInventoryValuation(tenantID, branchID uint) ([]dto.In
 
 	return results, nil
 }
+
+// GetLowStock returns products below minimum stock threshold
+func (s *ReportService) GetLowStock(tenantID, branchID uint) ([]dto.LowStockResponse, error) {
+	var results []dto.LowStockResponse
+
+	query := s.db.Table("inventories i").
+		Select(`
+            i.id,
+            i.branch_id,
+            b.name as branch_name,
+            i.product_id,
+            p.name as product_name,
+            p.sku as sku,
+            i.stock as current_stock,
+            i.min_stock_threshold,
+            i.min_stock_threshold - i.stock as variance
+        `).
+		Joins("JOIN branches b ON i.branch_id = b.id").
+		Joins("JOIN products p ON i.product_id = p.id").
+		Where("i.tenant_id = ? AND i.stock < i.min_stock_threshold", tenantID).
+		Where("b.tenant_id = ?", tenantID)
+
+	if branchID > 0 {
+		query = query.Where("i.branch_id = ?", branchID)
+	}
+
+	if err := query.Scan(&results).Error; err != nil {
+		return nil, err
+	}
+
+	return results, nil
+}
