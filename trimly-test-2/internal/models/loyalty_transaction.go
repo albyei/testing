@@ -6,6 +6,14 @@ import (
     "gorm.io/gorm"
 )
 
+// Transaction type constants
+const (
+    LoyaltyTypeEarn       = "earn"
+    LoyaltyTypeRedeem     = "redeem"
+    LoyaltyTypeExpiry     = "expiry"
+    LoyaltyTypeAdjustment = "adjustment"
+)
+
 type LoyaltyTransaction struct {
     gorm.Model
     TenantID   uint   `gorm:"not null;index" json:"tenant_id"`
@@ -17,12 +25,20 @@ type LoyaltyTransaction struct {
     Reference  string `gorm:"type:varchar" json:"reference"` // Transaction ID, etc.
     Note       string `gorm:"type:text" json:"note"`
 
-    // Relasi
-    Customer *Customer `gorm:"foreignKey:CustomerID" json:"customer,omitempty"`
+    // Relationships
+    Customer *Customer `gorm:"foreignKey:CustomerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL" json:"customer,omitempty"`
 }
 
-// Hooks untuk tenant isolation
+// Hooks for tenant isolation
 func (l *LoyaltyTransaction) BeforeCreate(tx *gorm.DB) error {
+    claims, ok := tx.Statement.Context.Value("claims").(*common.Claims)
+    if !ok || (l.TenantID != claims.TenantID && !claims.IsPlatform) {
+        return errors.New("tenant ID mismatch or missing claims")
+    }
+    return nil
+}
+
+func (l *LoyaltyTransaction) BeforeUpdate(tx *gorm.DB) error {
     claims, ok := tx.Statement.Context.Value("claims").(*common.Claims)
     if !ok || (l.TenantID != claims.TenantID && !claims.IsPlatform) {
         return errors.New("tenant ID mismatch or missing claims")
