@@ -1,12 +1,11 @@
 package services
 
 import (
-    "errors"
-    "time"
-    "trimly/internal/common"
-    "trimly/internal/dto"
-    "trimly/internal/models"
-    "gorm.io/gorm"
+	"errors"
+	"trimly/internal/dto"
+	"trimly/internal/models"
+
+	"gorm.io/gorm"
 )
 
 type LoyaltyService struct {
@@ -155,4 +154,42 @@ func (s *LoyaltyService) GetHistory(customerID uint, page, limit int) ([]dto.Loy
     }
 
     return response, total, nil
+}
+
+// RedeemPoints redeems loyalty points from customer balance
+func (s *LoyaltyService) RedeemPoints(customerID uint, points int, userID uint, reference string, note string) error {
+    var customer models.Customer
+    if err := s.db.First(&customer, customerID).Error; err != nil {
+        return errors.New("customer not found")
+    }
+
+    // Get current balance
+    var balance int
+    var latestTrans models.LoyaltyTransaction
+    if err := s.db.Where("customer_id = ?", customerID).
+        Order("created_at DESC").
+        First(&latestTrans).Error; err == nil {
+        balance = latestTrans.Balance
+    }
+
+    // Check if customer has enough points
+    if balance < points {
+        return errors.New("insufficient loyalty points balance")
+    }
+
+    newBalance := balance - points
+
+    // Create loyalty transaction
+    trans := models.LoyaltyTransaction{
+        TenantID:   customer.TenantID,
+        CustomerID: customerID,
+        UserID:     userID,
+        Type:       models.LoyaltyTypeRedeem,
+        Points:     -points, // Negative for redemption
+        Balance:    newBalance,
+        Reference:  reference,
+        Note:       note,
+    }
+
+    return s.db.Create(&trans).Error
 }

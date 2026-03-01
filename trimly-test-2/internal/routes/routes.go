@@ -15,6 +15,7 @@ func SetupRoutes(r *gin.Engine) {
 	reportService := services.NewReportService(nil)
 	inventoryService := services.NewInventoryService(notificationService)
 	inventoryCountService := services.NewInventoryCountService(inventoryService, notificationService)
+	loyaltyService := services.NewLoyaltyService(nil)
 
 	// Initialize controllers
 	authCtrl := &controllers.AuthController{}
@@ -38,6 +39,7 @@ func SetupRoutes(r *gin.Engine) {
 	transactionCtrl := &controllers.TransactionController{
 		TransactionService: services.NewTransactionService(nil),
 	}
+	loyaltyCtrl := controllers.NewLoyaltyController(loyaltyService)
 	superAdminCtrl := controllers.NewSuperAdminController()
 
 	// === SUPER ADMIN ROUTES (Protected) ===
@@ -253,6 +255,14 @@ func SetupRoutes(r *gin.Engine) {
 			middleware.PermissionMiddleware("view_reports"),
 			reportCtrl.StockMovements,
 		)
+
+		// Loyalty Points
+		loyalty := protected.Group("/loyalty")
+		{
+			loyalty.GET("/balance", loyaltyCtrl.GetBalance)
+			loyalty.GET("/history", loyaltyCtrl.GetHistory)
+			loyalty.POST("/redeem", loyaltyCtrl.RedeemPoints)
+		}
 
 		products := protected.Group("/products")
 		{
