@@ -121,3 +121,38 @@ func (s *LoyaltyService) EarnPointsFromTransaction(transaction *models.Transacti
 
     return s.EarnPoints(customerID, points, 0, "TX-"+transaction.InvoiceNumber, "Points earned from transaction "+transaction.InvoiceNumber)
 }
+
+// GetHistory returns loyalty points transaction history for customer
+func (s *LoyaltyService) GetHistory(customerID uint, page, limit int) ([]dto.LoyaltyTransactionResponse, int64, error) {
+    var transactions []models.LoyaltyTransaction
+    var total int64
+
+    query := s.db.Model(&models.LoyaltyTransaction{}).Where("customer_id = ?", customerID)
+
+    // Count total
+    if err := query.Count(&total).Error; err != nil {
+        return nil, 0, err
+    }
+
+    // Pagination
+    offset := (page - 1) * limit
+    if err := query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&transactions).Error; err != nil {
+        return nil, 0, err
+    }
+
+    // Map to response
+    response := make([]dto.LoyaltyTransactionResponse, len(transactions))
+    for i, t := range transactions {
+        response[i] = dto.LoyaltyTransactionResponse{
+            ID:        t.ID,
+            Type:      t.Type,
+            Points:    t.Points,
+            Balance:   t.Balance,
+            Reference: t.Reference,
+            Note:       t.Note,
+            CreatedAt: t.CreatedAt.Format("2006-01-02 15:04:05"),
+        }
+    }
+
+    return response, total, nil
+}
