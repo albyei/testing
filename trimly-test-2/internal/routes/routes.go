@@ -40,6 +40,7 @@ func SetupRoutes(r *gin.Engine) {
 		TransactionService: services.NewTransactionService(nil),
 	}
 	loyaltyCtrl := controllers.NewLoyaltyController(loyaltyService)
+	cartCtrl := controllers.NewCartController(transactionCtrl.TransactionService)
 	superAdminCtrl := controllers.NewSuperAdminController()
 
 	// === SUPER ADMIN ROUTES (Protected) ===
@@ -263,6 +264,22 @@ func SetupRoutes(r *gin.Engine) {
 			loyalty.GET("/history", loyaltyCtrl.GetHistory)
 			loyalty.POST("/redeem", loyaltyCtrl.RedeemPoints)
 		}
+
+		// Cart
+		cart := protected.Group("/cart")
+		{
+			cart.POST("/create", cartCtrl.CreateCart)
+			cart.GET("/:id", cartCtrl.GetCart)
+			cart.POST("/items", cartCtrl.AddItem)
+			cart.DELETE("/items", cartCtrl.RemoveItem)
+		}
+
+		// Checkout
+		protected.POST("/checkout",
+			middleware.PermissionMiddleware("manage_transactions"),
+			cartCtrl.Checkout,
+		)
+		protected.GET("/receipt/:id", cartCtrl.GetReceipt)
 
 		products := protected.Group("/products")
 		{
