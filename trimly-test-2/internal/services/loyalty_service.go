@@ -44,3 +44,32 @@ func (s *LoyaltyService) GetTier(balance int) string {
     }
     return "Silver"
 }
+
+// GetBalance returns current loyalty points balance for customer
+func (s *LoyaltyService) GetBalance(customerID uint) (*dto.LoyaltyBalanceResponse, error) {
+    var customer models.Customer
+    if err := s.db.First(&customer, customerID).Error; err != nil {
+        return nil, errors.New("customer not found")
+    }
+
+    // Get latest balance from latest transaction
+    var latestTrans models.LoyaltyTransaction
+    if err := s.db.Where("customer_id = ?", customerID).
+        Order("created_at DESC").
+        First(&latestTrans).Error; err != nil {
+        // No transaction yet, balance is 0
+        return &dto.LoyaltyBalanceResponse{
+            CustomerID:   customerID,
+            CustomerName: customer.Name,
+            Balance:      0,
+            Tier:         s.GetTier(0),
+        }, nil
+    }
+
+    return &dto.LoyaltyBalanceResponse{
+        CustomerID:   customerID,
+        CustomerName: customer.Name,
+        Balance:      latestTrans.Balance,
+        Tier:         s.GetTier(latestTrans.Balance),
+    }, nil
+}
