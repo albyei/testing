@@ -16,6 +16,7 @@ func SetupRoutes(r *gin.Engine) {
 	inventoryService := services.NewInventoryService(notificationService)
 	inventoryCountService := services.NewInventoryCountService(inventoryService, notificationService)
 	loyaltyService := services.NewLoyaltyService(nil)
+	paymentGatewayService := services.NewPaymentGatewayService(nil)
 
 	// Initialize controllers
 	authCtrl := &controllers.AuthController{}
@@ -41,6 +42,7 @@ func SetupRoutes(r *gin.Engine) {
 	}
 	loyaltyCtrl := controllers.NewLoyaltyController(loyaltyService)
 	cartCtrl := controllers.NewCartController(transactionCtrl.TransactionService)
+	paymentGatewayCtrl := controllers.NewPaymentGatewayController(paymentGatewayService)
 	superAdminCtrl := controllers.NewSuperAdminController()
 
 	// === SUPER ADMIN ROUTES (Protected) ===
@@ -280,6 +282,15 @@ func SetupRoutes(r *gin.Engine) {
 			cartCtrl.Checkout,
 		)
 		protected.GET("/receipt/:id", cartCtrl.GetReceipt)
+
+		// Payment Gateway
+		payment := protected.Group("/payments")
+		{
+			payment.POST("/booking-deposit", paymentGatewayCtrl.CreateDepositPayment)
+		}
+
+		// Webhooks (public but authenticated via signature)
+		r.POST("/api/webhooks/midtrans", paymentGatewayCtrl.HandleMidtransWebhook)
 
 		products := protected.Group("/products")
 		{
