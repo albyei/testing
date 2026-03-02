@@ -188,7 +188,7 @@ func (s *TransactionService) CreateTransaction(
 
 	// Create payment (Payment model doesn't have TenantID or Status fields)
 	payment := models.Payment{
-		TransactionID:   transaction.ID,
+		TransactionID:   fmt.Sprintf("%d", transaction.ID),
 		PaymentMethodID: req.PaymentMethodID,
 		Amount:          req.PaymentAmount,
 	}
@@ -365,7 +365,7 @@ func (s *TransactionService) CheckoutCart(cartID uint, customerID *uint, custome
 
 	// Create payment record
 	payment := models.Payment{
-		TransactionID:  transaction.ID,
+		TransactionID:  fmt.Sprintf("%d", transaction.ID),
 		PaymentMethodID: 1, // Default payment method
 		Amount:         total,
 	}

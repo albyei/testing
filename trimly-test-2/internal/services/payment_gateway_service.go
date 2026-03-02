@@ -3,7 +3,6 @@ package services
 import (
 	"errors"
 	"fmt"
-	"time"
 	"trimly/internal/dto"
 	"trimly/internal/models"
 	"trimly/pkg/midtrans"
@@ -12,14 +11,14 @@ import (
 )
 
 type PaymentGatewayService struct {
-	db     *gorm.DB
-	client *midtrans.Client
+	db              *gorm.DB
+	midtransClient  *midtrans.MidtransClient
 }
 
-func NewPaymentGatewayService(db *gorm.DB) *PaymentGatewayService {
+func NewPaymentGatewayService(db *gorm.DB, midtransConfig *midtrans.Config) *PaymentGatewayService {
 	return &PaymentGatewayService{
-		db:     db,
-		client: midtrans.NewClient(midtrans.GetConfig()),
+		db:              db,
+		midtransClient:  midtrans.NewMidtransClient(midtransConfig),
 	}
 }
 
@@ -28,109 +27,125 @@ func (s *PaymentGatewayService) GetDB() *gorm.DB {
 }
 
 func (s *PaymentGatewayService) WithDB(db *gorm.DB) *PaymentGatewayService {
-	return &PaymentGatewayService{db: db, client: s.client}
+	return &PaymentGatewayService{db: db, midtransClient: s.midtransClient}
 }
 
 // CreateDepositPayment creates a deposit payment for booking
-func (s *PaymentGatewayService) CreateDepositPayment(bookingID uint, customer *models.Customer, amount float64) (*dto.PaymentGatewayResponse, error) {
-	// Generate order ID
-	orderID := fmt.Sprintf("BK-DEP-%d-%d", bookingID, time.Now().Unix())
+func (s *PaymentGatewayService) CreateDepositPayment(bookingID uint, amount float64) (*dto.PaymentGatewayResponse, error) {
+	// Get booking with customer details
+	var booking models.Booking
+	if err := s.db.Preload("Customer").First(&booking, bookingID).Error; err != nil {
+		return nil, errors.New("booking not found")
+	}
 
-	// Create Midtrans payment request
-	req := &midtrans.PaymentRequest{
-		PaymentType: "gopay", // Or other payment types like "qris"
-		TransactionID: orderID,
-		GrossAmount:   amount,
-		OrderID:       orderID,
-		CustomerDetails: midtrans.CustomerDetails{
-			FirstName: customer.Name,
-			Email:     customer.Email,
-			Phone:     customer.Phone,
+	// Create payment request
+	req := midtrans.CreatePaymentRequest{
+		TransactionDetails: midtrans.TransactionDetails{
+			OrderID:     fmt.Sprintf("DEPOSIT-%d-%d", booking.ID, booking.CreatedAt.Unix()),
+			GrossAmount: amount,
 		},
-		ItemDetails: []midtrans.ItemDetail{
-			{
-				ID:    fmt.Sprintf("%d", bookingID),
-				Price:  amount,
-				Qty:    1,
-				Name:   "Booking Deposit",
-			},
+		CustomerDetails: midtrans.CustomerDetails{
+			FirstName: booking.Customer.Name,
+			Email:     booking.Customer.Email,
+			Phone:     booking.Customer.Phone,
 		},
 	}
 
-	// Call Midtrans API
-	response, err := s.client.CreatePayment(req)
+	resp, err := s.midtransClient.CreatePayment(req)
 	if err != nil {
 		return nil, err
 	}
 
-	if response.StatusCode != "201" {
-		return nil, errors.New("failed to create payment: " + response.StatusMessage)
-	}
-
-	// Save payment record (placeholder - will be linked to transaction after booking is confirmed)
-	payment := &models.Payment{
-		TransactionID:   bookingID, // Will be updated when transaction is created
-		PaymentMethodID: 1,           // Midtrans payment method
+	// Save payment to database
+	payment := models.Payment{
+		BookingID:       &booking.ID,
 		Amount:          amount,
+		Status:          "pending",
+		TransactionID:   resp.TransactionID,
+		PaymentMethodID: 2, // Midtrans
 	}
-
-	s.db.Create(payment)
+	if err := s.db.Create(&payment).Error; err != nil {
+		return nil, err
+	}
 
 	return &dto.PaymentGatewayResponse{
-		PaymentURL: response.RedirectURL,
-		Token:       response.Token,
-		OrderID:     orderID,
-		ExpiryTime:  time.Now().Add(24 * time.Hour).Format(time.RFC3339),
+		Token:        resp.Token,
+		RedirectURL:  resp.RedirectURL,
+		TransactionID: resp.TransactionID,
 	}, nil
 }
 
-// HandleWebhook handles payment notification from Midtrans
-func (s *PaymentGatewayService) HandleWebhook(notification *midtrans.WebhookNotification) error {
-	// Validate signature
-	if !s.client.ValidateWebhookSignature(notification, notification.TransactionID) {
-		return errors.New("invalid webhook signature")
+// HandlePaymentNotification handles payment notification from Midtrans
+func (s *PaymentGatewayService) HandlePaymentNotification(notification map[string]interface{}) error {
+	transactionID, ok := notification["transaction_id"].(string)
+	if !ok {
+		return errors.New("transaction_id is required")
 	}
 
-	// Update payment status
+	status, ok := notification["status"].(string)
+	if !ok {
+		return errors.New("status is required")
+	}
+
+	// Find payment by transaction ID
 	var payment models.Payment
-	if err := s.db.Where("transaction_id = ?", notification.TransactionID).First(&payment).Error; err != nil {
+	if err := s.db.Where("transaction_id = ?", transactionID).First(&payment).Error; err != nil {
 		return errors.New("payment not found")
 	}
 
-	// Update based on status
-	// If payment successful, confirm booking
-	if notification.Status == "settlement" || notification.Status == "capture" {
-		// TODO: Confirm booking if this is a booking deposit
-		// This would involve updating the booking status to "confirmed"
+	// Update payment status
+	newStatus := "pending"
+	if status == "settlement" || status == "capture" {
+		newStatus = "completed"
+	} else if status == "deny" || status == "cancel" || status == "expire" {
+		newStatus = "failed"
+	}
+
+	if err := s.db.Model(&payment).Update("status", newStatus).Error; err != nil {
+		return err
+	}
+
+	// If payment completed, update booking status
+	if newStatus == "completed" && payment.BookingID != nil {
+		var booking models.Booking
+		s.db.First(&booking, *payment.BookingID)
+		booking.Status = "confirmed"
+		s.db.Save(&booking)
 	}
 
 	return nil
 }
 
-// CheckPaymentStatus checks payment status from Midtrans
-func (s *PaymentGatewayService) CheckPaymentStatus(orderID string) (*models.Payment, error) {
-	// Call Midtrans status API
-	statusResp, err := s.client.CheckPaymentStatus(orderID)
+// CheckPaymentStatus checks payment status
+func (s *PaymentGatewayService) CheckPaymentStatus(orderID string) (*dto.PaymentStatus, error) {
+	status, err := s.midtransClient.CheckStatus(orderID)
 	if err != nil {
 		return nil, err
 	}
 
-	// Find payment by order ID
-	var payment models.Payment
-	if err := s.db.Where("transaction_id = ?", orderID).First(&payment).Error; err != nil {
-		return nil, errors.New("payment not found")
-	}
-
-	// Update payment based on status (simplified)
-	// TODO: Add proper status tracking field to Payment model
-	_ = statusResp.TransactionStatus
-
-	return &payment, nil
+	return &dto.PaymentStatus{
+		TransactionID: status.TransactionID,
+		Status:        status.Status,
+		Amount:        status.Amount,
+	}, nil
 }
 
-// ProcessRefund processes refund for payment
-func (s *PaymentGatewayService) ProcessRefund(transactionID uint, amount float64) error {
-	// TODO: Implement refund logic
-	// This requires calling Midtrans refund API
-	return errors.New("not implemented")
+// ProcessRefund processes refund
+func (s *PaymentGatewayService) ProcessRefund(paymentID uint) error {
+	var payment models.Payment
+	if err := s.db.First(&payment, paymentID).Error; err != nil {
+		return errors.New("payment not found")
+	}
+
+	if payment.TransactionID == "" {
+		return errors.New("no transaction ID to refund")
+	}
+
+	err := s.midtransClient.ProcessRefund(payment.TransactionID)
+	if err != nil {
+		return err
+	}
+
+	payment.Status = "refunded"
+	return s.db.Save(&payment).Error
 }

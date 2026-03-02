@@ -440,9 +440,11 @@ type TransactionBarber struct {
 
 type Payment struct {
 	gorm.Model
-	TransactionID   uint    `gorm:"not null;index" json:"transaction_id"`
+	TransactionID   string  `gorm:"type:varchar;index" json:"transaction_id"`
 	PaymentMethodID uint    `gorm:"not null" json:"payment_method_id"`
 	Amount          float64 `gorm:"type:decimal" json:"amount"`
+	Status          string  `gorm:"type:varchar;default:'pending'" json:"status"`
+	BookingID       *uint   `gorm:"index" json:"booking_id,omitempty"`
 }
 
 type PaymentMethod struct {
@@ -524,6 +526,9 @@ type Booking struct {
 	ServiceID  uint      `gorm:"index" json:"service_id"`
 	DateTime   time.Time `gorm:"type:timestamp" json:"date_time"`
 	Status     string    `gorm:"type:varchar" json:"status"`
+
+	// Relationships
+	Customer *Customer `gorm:"foreignKey:CustomerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL" json:"customer,omitempty"`
 }
 
 func (p *Product) BeforeCreate(tx *gorm.DB) error {

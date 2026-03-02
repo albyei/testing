@@ -1,12 +1,17 @@
 package dto
 
 type PaymentGatewayResponse struct {
-	PaymentURL string `json:"payment_url"`
-	Token      string `json:"token"`
-	OrderID    string `json:"order_id"`
-	ExpiryTime string `json:"expiry_time"`
+	Token         string `json:"token"`
+	RedirectURL   string `json:"redirect_url"`
+	TransactionID string `json:"transaction_id"`
 }
 
 type CreateDepositPaymentRequest struct {
 	BookingID uint `json:"booking_id" binding:"required"`
+}
+
+type PaymentStatus struct {
+	TransactionID string  `json:"transaction_id"`
+	Status        string  `json:"status"`
+	Amount        float64 `json:"amount"`
 }
