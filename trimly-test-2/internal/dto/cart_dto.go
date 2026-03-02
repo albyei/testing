@@ -24,11 +24,16 @@ type CartItemResponse struct {
 	ItemName string `json:"item_name,omitempty"`
 }
 
+type CreateCartRequest struct {
+	BranchID uint `json:"branch_id" binding:"required"`
+}
+
 type AddCartItemRequest struct {
-	BranchID uint    `json:"branch_id" binding:"required"`
+	CartID   uint    `json:"cart_id" binding:"required"`
 	ItemType string  `json:"item_type" binding:"required,oneof=service product"`
 	ItemID   uint    `json:"item_id" binding:"required"`
 	Quantity int     `json:"quantity" binding:"required,min=1"`
+	Price    float64 `json:"price" binding:"required"`
 	Discount float64 `json:"discount"`
 }
 
