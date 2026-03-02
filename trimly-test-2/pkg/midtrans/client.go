@@ -68,7 +68,7 @@ type StatusResponse struct {
 
 // CreatePayment creates a payment request
 func (c *Client) CreatePayment(req *PaymentRequest) (*PaymentResponse, error) {
-	url := fmt.Sprintf("%s/charge", c.config.APIURL)
+	url := fmt.Sprintf("%s/charge", c.config.Midtrans.APIURL)
 
 	// Marshal request to JSON
 	jsonData, err := json.Marshal(req)
@@ -81,7 +81,7 @@ func (c *Client) CreatePayment(req *PaymentRequest) (*PaymentResponse, error) {
 		return nil, err
 	}
 
-	httpReq.SetBasicAuth(c.config.ServerKey, "")
+	httpReq.SetBasicAuth(c.config.Midtrans.ServerKey, "")
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
 
@@ -106,14 +106,14 @@ func (c *Client) CreatePayment(req *PaymentRequest) (*PaymentResponse, error) {
 
 // CheckPaymentStatus checks the status of a transaction
 func (c *Client) CheckPaymentStatus(orderID string) (*StatusResponse, error) {
-	url := fmt.Sprintf("%s/%s/status", c.config.APIURL, orderID)
+	url := fmt.Sprintf("%s/%s/status", c.config.Midtrans.APIURL, orderID)
 
 	httpReq, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	httpReq.SetBasicAuth(c.config.ServerKey, "")
+	httpReq.SetBasicAuth(c.config.Midtrans.ServerKey, "")
 	httpReq.Header.Set("Accept", "application/json")
 
 	resp, err := c.client.Do(httpReq)
@@ -141,7 +141,7 @@ func (c *Client) ValidateWebhookSignature(notif *WebhookNotification, orderID st
 	// TODO: Implement proper SHA512 signature validation
 	// Midtrans signature format: SHA512(order_id + status + gross_amount + server_key)
 	signatureString := fmt.Sprintf("%s%s%.2f%s",
-		orderID, notif.Status, notif.GrossAmount, c.config.ServerKey)
+		orderID, notif.Status, notif.GrossAmount, c.config.Midtrans.ServerKey)
 	hash := sha512.Sum512([]byte(signatureString))
 	expectedSignature := fmt.Sprintf("%x", hash)
 
