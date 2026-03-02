@@ -270,18 +270,13 @@ func SetupRoutes(r *gin.Engine) {
 		// Cart
 		cart := protected.Group("/cart")
 		{
-			cart.POST("/create", cartCtrl.CreateCart)
-			cart.GET("/:id", cartCtrl.GetCart)
+			cart.POST("/", cartCtrl.CreateCart)
 			cart.POST("/items", cartCtrl.AddItem)
-			cart.DELETE("/items", cartCtrl.RemoveItem)
+			cart.DELETE("/items/:id", cartCtrl.RemoveItem)
+			cart.GET("/:id", cartCtrl.GetCart)
+			cart.POST("/checkout", cartCtrl.Checkout)
+			cart.GET("/receipt/:transactionId", cartCtrl.GenerateReceipt)
 		}
-
-		// Checkout
-		protected.POST("/checkout",
-			middleware.PermissionMiddleware("manage_transactions"),
-			cartCtrl.Checkout,
-		)
-		protected.GET("/receipt/:id", cartCtrl.GetReceipt)
 
 		// Payment Gateway
 		payment := protected.Group("/payments")
