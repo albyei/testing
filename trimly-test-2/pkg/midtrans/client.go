@@ -2,88 +2,79 @@ package midtrans
 
 import (
 	"bytes"
-	"crypto/sha512"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"net/http"
 	"time"
 )
 
-type Client struct {
+type MidtransClient struct {
 	config *Config
 	client *http.Client
 }
 
-func NewClient(config *Config) *Client {
-	return &Client{
+func NewMidtransClient(config *Config) *MidtransClient {
+	return &MidtransClient{
 		config: config,
 		client: &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
-type PaymentRequest struct {
-	PaymentType   string          `json:"payment_type"`
-	TransactionID string          `json:"transaction_id"`
-	GrossAmount   float64         `json:"gross_amount"`
-	OrderID       string          `json:"order_id"`
-	CustomerDetails CustomerDetails `json:"customer_details"`
-	ItemDetails   []ItemDetail    `json:"item_details"`
+type CreatePaymentRequest struct {
+	TransactionDetails TransactionDetails `json:"transaction_details"`
+	CustomerDetails   CustomerDetails   `json:"customer_details"`
+	ItemDetails       []ItemDetail     `json:"item_details"`
+}
+
+type TransactionDetails struct {
+	OrderID     string  `json:"order_id"`
+	GrossAmount float64 `json:"gross_amount"`
 }
 
 type CustomerDetails struct {
 	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
 	Email     string `json:"email"`
 	Phone     string `json:"phone"`
 }
 
 type ItemDetail struct {
-	ID    string  `json:"id"`
-	Price float64 `json:"price"`
-	Qty   int     `json:"quantity"`
-	Name  string  `json:"name"`
+	ID       string  `json:"id"`
+	Price    float64 `json:"price"`
+	Quantity int     `json:"quantity"`
+	Name     string `json:"name"`
 }
 
 type PaymentResponse struct {
-	StatusCode    string `json:"status_code"`
-	StatusMessage string `json:"status_message"`
-	RedirectURL   string `json:"redirect_url"`
 	Token         string `json:"token"`
+	RedirectURL   string `json:"redirect_url"`
+	TransactionID string `json:"transaction_id"`
 }
 
-type WebhookNotification struct {
+type PaymentStatus struct {
 	TransactionID string  `json:"transaction_id"`
-	Status       string  `json:"status"`
-	PaymentType  string  `json:"payment_type"`
-	GrossAmount  float64 `json:"gross_amount"`
-	SignatureKey string  `json:"signature_key"`
+	Status        string  `json:"status"`
+	Amount        float64 `json:"amount"`
 }
 
-type StatusResponse struct {
-	StatusCode    string  `json:"status_code"`
-	StatusMessage string  `json:"status_message"`
-	TransactionStatus string `json:"transaction_status"`
-	GrossAmount  float64 `json:"gross_amount"`
-}
+func (c *MidtransClient) CreatePayment(req CreatePaymentRequest) (*PaymentResponse, error) {
+	if err := c.config.Validate(); err != nil {
+		return nil, err
+	}
 
-// CreatePayment creates a payment request
-func (c *Client) CreatePayment(req *PaymentRequest) (*PaymentResponse, error) {
-	url := fmt.Sprintf("%s/charge", c.config.Midtrans.APIURL)
-
-	// Marshal request to JSON
-	jsonData, err := json.Marshal(req)
+	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
 
-	httpReq, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
+	httpReq, err := http.NewRequest("POST", c.config.Midtrans.APIURL+"/transactions", bytes.NewBuffer(body))
 	if err != nil {
 		return nil, err
 	}
 
-	httpReq.SetBasicAuth(c.config.Midtrans.ServerKey, "")
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
+	httpReq.Header.Set("Authorization", "Basic "+c.config.Midtrans.ServerKey)
 
 	resp, err := c.client.Do(httpReq)
 	if err != nil {
@@ -91,30 +82,25 @@ func (c *Client) CreatePayment(req *PaymentRequest) (*PaymentResponse, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return nil, errors.New("failed to create payment")
 	}
 
 	var result PaymentResponse
-	if err := json.Unmarshal(body, &result); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, err
 	}
 
 	return &result, nil
 }
 
-// CheckPaymentStatus checks the status of a transaction
-func (c *Client) CheckPaymentStatus(orderID string) (*StatusResponse, error) {
-	url := fmt.Sprintf("%s/%s/status", c.config.Midtrans.APIURL, orderID)
-
-	httpReq, err := http.NewRequest("GET", url, nil)
+func (c *MidtransClient) CheckStatus(transactionID string) (*PaymentStatus, error) {
+	httpReq, err := http.NewRequest("GET", c.config.Midtrans.APIURL+"/transactions/"+transactionID, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	httpReq.SetBasicAuth(c.config.Midtrans.ServerKey, "")
-	httpReq.Header.Set("Accept", "application/json")
+	httpReq.Header.Set("Authorization", "Basic "+c.config.Midtrans.ServerKey)
 
 	resp, err := c.client.Do(httpReq)
 	if err != nil {
@@ -122,28 +108,36 @@ func (c *Client) CheckPaymentStatus(orderID string) (*StatusResponse, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, errors.New("failed to check payment status: " + string(body))
 	}
 
-	var result StatusResponse
-	if err := json.Unmarshal(body, &result); err != nil {
+	var result PaymentStatus
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, err
 	}
 
 	return &result, nil
 }
 
-// ValidateWebhookSignature validates webhook notification signature
-// Note: This is a simplified implementation. For production, implement proper SHA512 signature validation
-func (c *Client) ValidateWebhookSignature(notif *WebhookNotification, orderID string) bool {
-	// TODO: Implement proper SHA512 signature validation
-	// Midtrans signature format: SHA512(order_id + status + gross_amount + server_key)
-	signatureString := fmt.Sprintf("%s%s%.2f%s",
-		orderID, notif.Status, notif.GrossAmount, c.config.Midtrans.ServerKey)
-	hash := sha512.Sum512([]byte(signatureString))
-	expectedSignature := fmt.Sprintf("%x", hash)
+func (c *MidtransClient) ProcessRefund(transactionID string) error {
+	httpReq, err := http.NewRequest("POST", c.config.Midtrans.APIURL+"/transactions/"+transactionID+"/refund", nil)
+	if err != nil {
+		return err
+	}
 
-	return expectedSignature == notif.SignatureKey
+	httpReq.Header.Set("Authorization", "Basic "+c.config.Midtrans.ServerKey)
+
+	resp, err := c.client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
+		return errors.New("failed to process refund")
+	}
+
+	return nil
 }
