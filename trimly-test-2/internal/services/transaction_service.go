@@ -251,7 +251,7 @@ func (s *TransactionService) GetCart(cartID uint) (*dto.CartResponse, error) {
 	taxRate := 0.10
 	serviceChargeRate := 0.05
 
-	subtotal, tax, serviceCharge, total := cartService.CalculateTotals(cart, taxRate, serviceChargeRate)
+	subtotal, tax, _, total := cartService.CalculateTotals(cart, taxRate, serviceChargeRate)
 
 	// Map items to response with names
 	items := make([]dto.CartItemResponse, len(cart.Items))
@@ -262,7 +262,6 @@ func (s *TransactionService) GetCart(cartID uint) (*dto.CartResponse, error) {
 			ItemID:   item.ItemID,
 			Quantity: item.Quantity,
 			Price:    item.Price,
-			HPP:      item.HPP,
 			Discount: item.Discount,
 			Subtotal: item.Subtotal,
 		}
@@ -270,30 +269,25 @@ func (s *TransactionService) GetCart(cartID uint) (*dto.CartResponse, error) {
 		// Fetch item name
 		if item.ItemType == "service" {
 			var service models.Service
-			if err := s.db.First(&service, item.ItemID).Error; err == nil {
-				items[i].ItemName = service.Name
-				items[i].ItemDuration = service.DurationMinutes
-			}
+			s.db.First(&service, item.ItemID)
+			items[i].ItemName = service.Name
 		} else if item.ItemType == "product" {
 			var product models.Product
-			if err := s.db.First(&product, item.ItemID).Error; err == nil {
-				items[i].ItemName = product.Name
-				items[i].SKU = product.SKU
-			}
+			s.db.First(&product, item.ItemID)
+			items[i].ItemName = product.Name
 		}
 	}
 
 	return &dto.CartResponse{
-		ID:            cart.ID,
-		BranchID:       cart.BranchID,
-		UserID:         cart.UserID,
-		CustomerID:     cart.CustomerID,
-		Status:         cart.Status,
-		Items:          items,
-		Subtotal:       subtotal,
-		Tax:            tax,
-		ServiceCharge:   serviceCharge,
-		Total:          total,
+		ID:         cart.ID,
+		BranchID:   cart.BranchID,
+		UserID:     cart.UserID,
+		CustomerID: cart.CustomerID,
+		Status:     cart.Status,
+		Items:      items,
+		Subtotal:   subtotal,
+		Tax:        tax,
+		Total:      total,
 	}, nil
 }
 
@@ -369,17 +363,10 @@ func (s *TransactionService) CheckoutCart(cartID uint, customerID *uint, custome
 		}
 	}
 
-	// Find payment method ID based on method name
-	var paymentMethod models.PaymentMethod
-	if err := tx.Where("tenant_id = ? AND name = ?", cart.TenantID, paymentMethod).First(&paymentMethod).Error; err != nil {
-		tx.Rollback()
-		return nil, errors.New("payment method not found")
-	}
-
 	// Create payment record
 	payment := models.Payment{
 		TransactionID:  transaction.ID,
-		PaymentMethodID: paymentMethod.ID,
+		PaymentMethodID: 1, // Default payment method
 		Amount:         total,
 	}
 	if err := tx.Create(&payment).Error; err != nil {
@@ -426,20 +413,33 @@ func (s *TransactionService) generateInvoiceNumber(tenantID, branchID uint) stri
 // GenerateReceipt generates receipt for transaction
 func (s *TransactionService) GenerateReceipt(transactionID uint) (*dto.ReceiptResponse, error) {
 	var transaction models.Transaction
-	if err := s.db.Preload("Items").Preload("Items.Service").Preload("Items.Product").First(&transaction, transactionID).Error; err != nil {
+	if err := s.db.Preload("Items").First(&transaction, transactionID).Error; err != nil {
 		return nil, errors.New("transaction not found")
 	}
 
 	items := make([]string, len(transaction.Items))
 	for i, item := range transaction.Items {
 		subtotal := float64(item.Qty) * item.Price
-		if item.ItemType == "service" && item.Service != nil {
-			items[i] = fmt.Sprintf("%s x%d - Rp%.2f",
-				item.Service.Name, item.Qty, subtotal)
-		} else if item.ItemType == "product" && item.Product != nil {
-			items[i] = fmt.Sprintf("%s x%d - Rp%.2f",
-				item.Product.Name, item.Qty, subtotal)
+		var itemName string
+		if item.ItemType == "service" {
+			var service models.Service
+			if err := s.db.First(&service, item.ItemID).Error; err == nil {
+				itemName = service.Name
+			} else {
+				itemName = "Service"
+			}
+		} else if item.ItemType == "product" {
+			var product models.Product
+			if err := s.db.First(&product, item.ItemID).Error; err == nil {
+				itemName = product.Name
+			} else {
+				itemName = "Product"
+			}
+		} else {
+			itemName = "Unknown"
 		}
+		items[i] = fmt.Sprintf("%s x%d - Rp%.2f",
+			itemName, item.Qty, subtotal)
 	}
 
 	return &dto.ReceiptResponse{
