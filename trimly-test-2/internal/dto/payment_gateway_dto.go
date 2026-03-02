@@ -1,6 +1,6 @@
 package dto
 
-type PaymentResponse struct {
+type PaymentGatewayResponse struct {
 	PaymentURL string `json:"payment_url"`
 	Token      string `json:"token"`
 	OrderID    string `json:"order_id"`

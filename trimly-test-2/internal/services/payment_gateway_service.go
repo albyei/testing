@@ -32,7 +32,7 @@ func (s *PaymentGatewayService) WithDB(db *gorm.DB) *PaymentGatewayService {
 }
 
 // CreateDepositPayment creates a deposit payment for booking
-func (s *PaymentGatewayService) CreateDepositPayment(bookingID uint, customer *models.Customer, amount float64) (*dto.PaymentResponse, error) {
+func (s *PaymentGatewayService) CreateDepositPayment(bookingID uint, customer *models.Customer, amount float64) (*dto.PaymentGatewayResponse, error) {
 	// Generate order ID
 	orderID := fmt.Sprintf("BK-DEP-%d-%d", bookingID, time.Now().Unix())
 
@@ -76,7 +76,7 @@ func (s *PaymentGatewayService) CreateDepositPayment(bookingID uint, customer *m
 
 	s.db.Create(payment)
 
-	return &dto.PaymentResponse{
+	return &dto.PaymentGatewayResponse{
 		PaymentURL: response.RedirectURL,
 		Token:       response.Token,
 		OrderID:     orderID,
