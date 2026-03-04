@@ -31,10 +31,10 @@ func (s *PaymentGatewayService) WithDB(db *gorm.DB) *PaymentGatewayService {
 }
 
 // CreateDepositPayment creates a deposit payment for booking
-func (s *PaymentGatewayService) CreateDepositPayment(bookingID uint, amount float64) (*dto.PaymentGatewayResponse, error) {
-	// Get booking with customer details
+func (s *PaymentGatewayService) CreateDepositPayment(tenantID, bookingID uint, amount float64) (*dto.PaymentGatewayResponse, error) {
+	// Get booking with customer details and validate tenant
 	var booking models.Booking
-	if err := s.db.Preload("Customer").First(&booking, bookingID).Error; err != nil {
+	if err := s.db.Preload("Customer").Where("id = ? AND tenant_id = ?", bookingID, tenantID).First(&booking).Error; err != nil {
 		return nil, errors.New("booking not found")
 	}
 
@@ -76,7 +76,7 @@ func (s *PaymentGatewayService) CreateDepositPayment(bookingID uint, amount floa
 }
 
 // HandlePaymentNotification handles payment notification from Midtrans
-func (s *PaymentGatewayService) HandlePaymentNotification(notification map[string]interface{}) error {
+func (s *PaymentGatewayService) HandlePaymentNotification(tenantID uint, notification map[string]interface{}) error {
 	transactionID, ok := notification["transaction_id"].(string)
 	if !ok {
 		return errors.New("transaction_id is required")
@@ -91,6 +91,16 @@ func (s *PaymentGatewayService) HandlePaymentNotification(notification map[strin
 	var payment models.Payment
 	if err := s.db.Where("transaction_id = ?", transactionID).First(&payment).Error; err != nil {
 		return errors.New("payment not found")
+	}
+
+	// Validate payment belongs to tenant (for internal calls, not webhook)
+	if tenantID != 0 && payment.BookingID != nil {
+		var booking models.Booking
+		if err := s.db.Select("tenant_id").First(&booking, *payment.BookingID).Error; err == nil {
+			if booking.TenantID != tenantID {
+				return errors.New("payment does not belong to this tenant")
+			}
+		}
 	}
 
 	// Update payment status

@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"time"
 	"trimly/internal/dto"
 	"trimly/internal/models"
@@ -10,11 +11,15 @@ import (
 )
 
 type BookingService struct {
-	db *gorm.DB
+	db                   *gorm.DB
+	notificationService   *NotificationChannelService
 }
 
-func NewBookingService(db *gorm.DB) *BookingService {
-	return &BookingService{db: db}
+func NewBookingService(db *gorm.DB, notificationService *NotificationChannelService) *BookingService {
+	return &BookingService{
+		db:                  db,
+		notificationService:  notificationService,
+	}
 }
 
 func (s *BookingService) GetDB() *gorm.DB {
@@ -31,9 +36,10 @@ func (s *BookingService) CheckAvailability(barberID uint, startTime, endTime tim
 
 	// Get service duration to calculate end time
 	// Check for overlapping bookings (simplified - just checking datetime range)
+	// Fixed: use >= for startTime to reject bookings at exact start time
 	err := s.db.Model(&models.Booking{}).
 		Where("user_id = ? AND status IN ?", barberID, []string{"pending", "confirmed"}).
-		Where("date_time < ? AND date_time > ?", endTime, startTime).
+		Where("date_time < ? AND date_time >= ?", endTime, startTime).
 		Count(&count).Error
 
 	if err != nil {
@@ -47,8 +53,9 @@ func (s *BookingService) CheckAvailability(barberID uint, startTime, endTime tim
 func (s *BookingService) CheckConflict(barberID uint, startTime, endTime time.Time) ([]models.Booking, error) {
 	var conflicts []models.Booking
 
+	// Fixed: use >= for startTime to reject bookings at exact start time
 	err := s.db.Where("user_id = ? AND status IN ?", barberID, []string{"pending", "confirmed"}).
-		Where("date_time < ? AND date_time > ?", endTime, startTime).
+		Where("date_time < ? AND date_time >= ?", endTime, startTime).
 		Find(&conflicts).Error
 
 	return conflicts, err
@@ -62,24 +69,47 @@ func (s *BookingService) CreateBooking(tenantID uint, req *dto.CreateBookingRequ
 		return nil, errors.New("invalid datetime format")
 	}
 
-	// Calculate end time
+	// Start transaction for atomic operations
+	tx := s.db.Begin()
+	defer func() {
+		if r := recover(); r != nil {
+			tx.Rollback()
+		}
+	}()
+
+	// Validate barber is assigned to the branch and belongs to tenant
+	var barber models.User
+	if err := tx.Where("id = ? AND tenant_id = ?", req.BarberID, tenantID).First(&barber).Error; err != nil {
+		tx.Rollback()
+		return nil, errors.New("barber not found")
+	}
+
+	if barber.BranchID == nil || *barber.BranchID != req.BranchID {
+		tx.Rollback()
+		return nil, errors.New("barber is not assigned to this branch")
+	}
+
+	// Calculate end time using transaction
 	var service models.Service
-	if err := s.db.Where("tenant_id = ? AND id = ?", tenantID, req.ServiceID).First(&service).Error; err != nil {
+	if err := tx.Where("tenant_id = ? AND id = ?", tenantID, req.ServiceID).First(&service).Error; err != nil {
+		tx.Rollback()
 		return nil, errors.New("service not found")
 	}
 	endTime := dateTime.Add(time.Duration(service.DurationMinutes) * time.Minute)
 
-	// Check availability
+	// Check availability using transaction
 	available, err := s.CheckAvailability(req.BarberID, dateTime, endTime)
 	if err != nil {
+		tx.Rollback()
 		return nil, err
 	}
 
 	if !available {
+		tx.Rollback()
 		return nil, errors.New("barber is not available at this time")
 	}
 
-	// Create booking
+	// Create booking using transaction
 	booking := models.Booking{
 		TenantID:   tenantID,
 		BranchID:   req.BranchID,
@@ -90,8 +120,20 @@ func (s *BookingService) CreateBooking(tenantID uint, req *dto.CreateBookingRequ
 		Status:      "pending", // Auto-confirm later or require manual confirmation
 	}
 
-	if err := s.db.Create(&booking).Error; err != nil {
+	if err := tx.Create(&booking).Error; err != nil {
+		tx.Rollback()
 		return nil, err
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		return nil, err
+	}
+
+	// Send notification after successful booking creation
+	if s.notificationService != nil {
+		s.notificationService.CreateNotification(tenantID, &req.CustomerID, "booking",
+			"Booking Created", fmt.Sprintf("Your booking on %s has been created", dateTime.Format("2006-01-02 15:04")),
+			map[string]interface{}{"booking_id": booking.ID})
 	}
 
 	return &booking, nil
@@ -157,19 +199,29 @@ func (s *BookingService) GetBookingsByCustomer(tenantID, customerID uint, page, 
 
 // UpdateBookingStatus updates booking status
 func (s *BookingService) UpdateBookingStatus(tenantID, bookingID uint, status string, reason string) error {
-	result := s.db.Model(&models.Booking{}).
-		Where("id = ? AND tenant_id = ?", bookingID, tenantID).
-		Updates(map[string]interface{}{
-			"status": status,
-			"notes":  reason,
-		})
-
-	if result.Error != nil {
-		return result.Error
+	var booking models.Booking
+	if err := s.db.Where("id = ? AND tenant_id = ?", bookingID, tenantID).First(&booking).Error; err != nil {
+		return errors.New("booking not found")
 	}
 
-	if result.RowsAffected == 0 {
-		return errors.New("booking not found")
+	// Append notes if reason provided
+	if reason != "" {
+		if booking.Notes != "" {
+			booking.Notes = booking.Notes + "\n" + reason
+		} else {
+			booking.Notes = reason
+		}
+	}
+
+	booking.Status = status
+
+	if err := s.db.Save(&booking).Error; err != nil {
+		return err
+	}
+
+	// Send notification when status changes to "confirmed"
+	if s.notificationService != nil && status == "confirmed" {
+		s.notificationService.SendBookingNotification(&booking, "whatsapp")
 	}
 
 	return nil
@@ -199,15 +251,42 @@ func (s *BookingService) ConfirmBooking(tenantID, bookingID uint) error {
 
 // GetAvailability returns available time slots for a barber on a specific date
 func (s *BookingService) GetAvailability(barberID uint, date time.Time) ([]dto.Slot, error) {
-	// Generate slots every 30 minutes from opening to closing time
-	// Assume operating hours: 09:00 - 21:00
-	openingHour := 9
-	closingHour := 21
+	// Get barber details to find branch
+	var user models.User
+	if err := s.db.Where("id = ?", barberID).First(&user).Error; err != nil {
+		return nil, errors.New("barber not found")
+	}
+
+	if user.BranchID == nil {
+		return nil, errors.New("barber is not assigned to a branch")
+	}
+
+	// Get branch operating hours
+	var branch models.Branch
+	if err := s.db.Where("id = ?", *user.BranchID).First(&branch).Error; err != nil {
+		return nil, errors.New("branch not found")
+	}
+
+	// Parse branch hours
+	openHour, _ := time.Parse("15:04", branch.OpenTime)
+	closingHour, _ := time.Parse("15:04", branch.CloseTime)
+
+	// Fallback to default hours if parsing fails
+	openingHour := openHour.Hour()
+	closingHourHour := closingHour.Hour()
+	if closingHourHour == 0 {
+		// Default to 21:00 if not set
+		closingHourHour = 21
+	}
+	if openingHour == 0 {
+		// Default to 9:00 if not set
+		openingHour = 9
+	}
 
 	var slots []dto.Slot
 	currentTime := time.Date(date.Year(), date.Month(), date.Day(), openingHour, 0, 0, 0, time.Local)
 
-	for currentTime.Hour() < closingHour {
+	for currentTime.Hour() < closingHourHour {
 		slotEnd := currentTime.Add(30 * time.Minute)
 
 		// Check availability

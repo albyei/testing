@@ -1,7 +1,5 @@
 package dto
 
-import "time"
-
 type CreateBookingRequest struct {
 	BranchID   uint   `json:"branch_id" binding:"required"`
 	BarberID   uint   `json:"barber_id" binding:"required"`
@@ -29,10 +27,10 @@ type BookingResponse struct {
 }
 
 type AvailabilityResponse struct {
-	BarberID   uint      `json:"barber_id"`
-	BarberName string    `json:"barber_name"`
-	Date       string    `json:"date"`
-	Slots      []Slot    `json:"slots"`
+	BarberID   uint   `json:"barber_id"`
+	BarberName string `json:"barber_name"`
+	Date       string `json:"date"`
+	Slots      []Slot `json:"slots"`
 }
 
 type Slot struct {

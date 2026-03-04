@@ -293,13 +293,24 @@ func (s *TransactionService) GetCart(cartID uint) (*dto.CartResponse, error) {
 
 // CheckoutCart processes cart checkout and creates transaction
 func (s *TransactionService) CheckoutCart(cartID uint, customerID *uint, customerName, paymentMethod, notes string, userID uint) (*models.Transaction, error) {
-	cartService := NewCartService(s.db)
+	// Create transaction first
+	tx := s.db.Begin()
+	defer func() {
+		if r := recover(); r != nil {
+			tx.Rollback()
+		}
+	}()
+
+	// Use transaction context for cart operations
+	cartService := NewCartService(s.db).WithDB(tx)
 	cart, err := cartService.GetCartWithItems(cartID)
 	if err != nil {
+		tx.Rollback()
 		return nil, err
 	}
 
 	if cart.Status != "active" {
+		tx.Rollback()
 		return nil, errors.New("cart is not active")
 	}
 
@@ -310,14 +321,6 @@ func (s *TransactionService) CheckoutCart(cartID uint, customerID *uint, custome
 
 	// Generate invoice number
 	invoiceNumber := s.generateInvoiceNumber(cart.TenantID, cart.BranchID)
-
-	// Create transaction
-	tx := s.db.Begin()
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-		}
-	}()
 
 	transaction := models.Transaction{
 		TenantID:      cart.TenantID,

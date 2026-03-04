@@ -2,10 +2,9 @@ package services
 
 import (
 	"errors"
-	"time"
-	"trimly/internal/common"
 	"trimly/internal/dto"
 	"trimly/internal/models"
+
 	"gorm.io/gorm"
 )
 
@@ -46,9 +45,9 @@ func (s *LoyaltyService) GetTier(balance int) string {
 }
 
 // GetBalance returns current loyalty points balance for customer
-func (s *LoyaltyService) GetBalance(customerID uint) (*dto.LoyaltyBalanceResponse, error) {
+func (s *LoyaltyService) GetBalance(tenantID, customerID uint) (*dto.LoyaltyBalanceResponse, error) {
     var customer models.Customer
-    if err := s.db.First(&customer, customerID).Error; err != nil {
+    if err := s.db.Where("id = ? AND tenant_id = ?", customerID, tenantID).First(&customer).Error; err != nil {
         return nil, errors.New("customer not found")
     }
 
@@ -75,37 +74,54 @@ func (s *LoyaltyService) GetBalance(customerID uint) (*dto.LoyaltyBalanceRespons
 }
 
 // EarnPoints adds points to customer loyalty balance
-func (s *LoyaltyService) EarnPoints(customerID uint, points int, userID uint, reference string, note string) error {
-    var customer models.Customer
-    if err := s.db.First(&customer, customerID).Error; err != nil {
-        return errors.New("customer not found")
-    }
+func (s *LoyaltyService) EarnPoints(tenantID, customerID uint, points int, userID uint, reference string, note string) error {
+	tx := s.db.Begin()
+	defer func() {
+		if r := recover(); r != nil {
+			tx.Rollback()
+		}
+	}()
 
-    // Get current balance
-    var balance int
-    var latestTrans models.LoyaltyTransaction
-    if err := s.db.Where("customer_id = ?", customerID).
-        Order("created_at DESC").
-        First(&latestTrans).Error; err == nil {
-        balance = latestTrans.Balance
-    }
+	var customer models.Customer
+	if err := tx.Where("id = ? AND tenant_id = ?", customerID, tenantID).First(&customer).Error; err != nil {
+		tx.Rollback()
+		return errors.New("customer not found")
+	}
 
-    newBalance := balance + points
+	// Get current balance
+	var balance int
+	var latestTrans models.LoyaltyTransaction
+	if err := tx.Where("customer_id = ?", customerID).
+		Order("created_at DESC").
+		First(&latestTrans).Error; err == nil {
+		balance = latestTrans.Balance
+	}
 
-    // Create loyalty transaction
-    trans := models.LoyaltyTransaction{
-        TenantID:   customer.TenantID,
-        CustomerID: customerID,
-        UserID:     userID,
-        Type:       models.LoyaltyTypeEarn,
-        Points:     points,
-        Balance:    newBalance,
-        Reference:  reference,
-        Note:       note,
-    }
+	newBalance := balance + points
 
-    return s.db.Create(&trans).Error
+	trans := models.LoyaltyTransaction{
+		TenantID:   customer.TenantID,
+		CustomerID: customerID,
+		UserID:     userID,
+		Type:       models.LoyaltyTypeEarn,
+		Points:     points,
+		Balance:    newBalance,
+		Reference:  reference,
+		Note:       note,
+	}
+
+	if err := tx.Create(&trans).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		return err
+	}
+
+	return nil
 }
+
 
 // EarnPointsFromTransaction calculates and earns points from transaction
 func (s *LoyaltyService) EarnPointsFromTransaction(transaction *models.Transaction, customerID uint) error {
@@ -119,7 +135,7 @@ func (s *LoyaltyService) EarnPointsFromTransaction(transaction *models.Transacti
         return nil // Minimum 1000 IDR to earn points
     }
 
-    return s.EarnPoints(customerID, points, 0, "TX-"+transaction.InvoiceNumber, "Points earned from transaction "+transaction.InvoiceNumber)
+    return s.EarnPoints(transaction.TenantID, customerID, points, 0, "TX-"+transaction.InvoiceNumber, "Points earned from transaction "+transaction.InvoiceNumber)
 }
 
 // GetHistory returns loyalty points transaction history for customer
@@ -158,39 +174,56 @@ func (s *LoyaltyService) GetHistory(customerID uint, page, limit int) ([]dto.Loy
 }
 
 // RedeemPoints redeems loyalty points from customer balance
-func (s *LoyaltyService) RedeemPoints(customerID uint, points int, userID uint, reference string, note string) error {
-    var customer models.Customer
-    if err := s.db.First(&customer, customerID).Error; err != nil {
-        return errors.New("customer not found")
-    }
+func (s *LoyaltyService) RedeemPoints(tenantID, customerID uint, points int, userID uint, reference string, note string) error {
+	tx := s.db.Begin()
+	defer func() {
+		if r := recover(); r != nil {
+			tx.Rollback()
+		}
+	}()
 
-    // Get current balance
-    var balance int
-    var latestTrans models.LoyaltyTransaction
-    if err := s.db.Where("customer_id = ?", customerID).
-        Order("created_at DESC").
-        First(&latestTrans).Error; err == nil {
-        balance = latestTrans.Balance
-    }
+	var customer models.Customer
+	if err := tx.Where("id = ? AND tenant_id = ?", customerID, tenantID).First(&customer).Error; err != nil {
+		tx.Rollback()
+		return errors.New("customer not found")
+	}
 
-    // Check if customer has enough points
-    if balance < points {
-        return errors.New("insufficient loyalty points balance")
-    }
+	// Get current balance
+	var balance int
+	var latestTrans models.LoyaltyTransaction
+	if err := tx.Where("customer_id = ?", customerID).
+		Order("created_at DESC").
+		First(&latestTrans).Error; err == nil {
+		balance = latestTrans.Balance
+	}
 
-    newBalance := balance - points
+	// Check if customer has enough points
+	if balance < points {
+		tx.Rollback()
+		return errors.New("insufficient loyalty points balance")
+	}
 
-    // Create loyalty transaction
-    trans := models.LoyaltyTransaction{
-        TenantID:   customer.TenantID,
-        CustomerID: customerID,
-        UserID:     userID,
-        Type:       models.LoyaltyTypeRedeem,
-        Points:     -points, // Negative for redemption
-        Balance:    newBalance,
-        Reference:  reference,
-        Note:       note,
-    }
+	newBalance := balance - points
 
-    return s.db.Create(&trans).Error
+	trans := models.LoyaltyTransaction{
+		TenantID:   customer.TenantID,
+		CustomerID: customerID,
+		UserID:     userID,
+		Type:       models.LoyaltyTypeRedeem,
+		Points:     -points, // Negative for redemption
+		Balance:    newBalance,
+		Reference:  reference,
+		Note:       note,
+	}
+
+	if err := tx.Create(&trans).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		return err
+	}
+
+	return nil
 }

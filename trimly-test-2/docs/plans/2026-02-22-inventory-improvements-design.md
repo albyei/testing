@@ -64,6 +64,7 @@ type InventoryCountDetail struct {
     ActualStock      int     `gorm:"not null"`
     Variance         int     `gorm:"not null"` // Actual - Expected
     Note             string  `gorm:"type:text"`
+    
 }
 ```
 

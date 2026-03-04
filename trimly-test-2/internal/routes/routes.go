@@ -16,7 +16,8 @@ func SetupRoutes(r *gin.Engine) {
 	inventoryService := services.NewInventoryService(notificationService)
 	inventoryCountService := services.NewInventoryCountService(inventoryService, notificationService)
 	loyaltyService := services.NewLoyaltyService(nil)
-	paymentGatewayService := services.NewPaymentGatewayService(nil)
+	paymentGatewayService := services.NewPaymentGatewayService(nil, nil)
+	notificationChannelService := services.NewNotificationChannelService(nil)
 
 	// Initialize controllers
 	authCtrl := &controllers.AuthController{}
@@ -43,7 +44,12 @@ func SetupRoutes(r *gin.Engine) {
 	loyaltyCtrl := controllers.NewLoyaltyController(loyaltyService)
 	cartCtrl := controllers.NewCartController(transactionCtrl.TransactionService)
 	paymentGatewayCtrl := controllers.NewPaymentGatewayController(paymentGatewayService)
+	queueCtrl := controllers.NewQueueController(services.NewQueueService(nil), notificationChannelService)
 	superAdminCtrl := controllers.NewSuperAdminController()
+
+	// Booking controller
+	bookingService := services.NewBookingService(nil, notificationChannelService)
+	bookingCtrl := controllers.NewBookingController(bookingService)
 
 	// === SUPER ADMIN ROUTES (Protected) ===
 	// These routes are only accessible by SUPER_ADMIN platform users
@@ -278,14 +284,44 @@ func SetupRoutes(r *gin.Engine) {
 			cart.GET("/receipt/:transactionId", cartCtrl.GenerateReceipt)
 		}
 
+		// Bookings
+		bookings := protected.Group("/bookings")
+		{
+			bookings.POST("", bookingCtrl.CreateBooking)
+			bookings.GET("", bookingCtrl.GetBookings)
+			bookings.GET("/:id", bookingCtrl.GetBooking)
+			bookings.PATCH("/:id/status", bookingCtrl.UpdateBookingStatus)
+			bookings.POST("/:id/cancel", bookingCtrl.CancelBooking)
+			bookings.GET("/availability", bookingCtrl.CheckAvailability)
+		}
+
 		// Payment Gateway
 		payment := protected.Group("/payments")
 		{
 			payment.POST("/booking-deposit", paymentGatewayCtrl.CreateDepositPayment)
+			payment.GET("/check-status",
+				middleware.PermissionMiddleware("view_transactions"),
+				paymentGatewayCtrl.CheckPaymentStatus,
+			)
+			payment.POST("/:id/refund",
+				middleware.PermissionMiddleware("manage_transactions"),
+				paymentGatewayCtrl.ProcessRefund,
+			)
+		}
+
+		// Queue
+		queue := protected.Group("/queue")
+		{
+			queue.POST("/join", queueCtrl.JoinQueue)
+			queue.GET("/:branchId", queueCtrl.GetQueue)
+			queue.GET("/status", queueCtrl.GetMyQueueStatus)
+			queue.POST("/:branchId/dequeue", middleware.OwnerOrManagerOnly(), queueCtrl.DequeueNext)
+			queue.POST("/:id/complete", middleware.OwnerOrManagerOnly(), queueCtrl.CompleteQueue)
+			queue.DELETE("/:id", queueCtrl.LeaveQueue)
 		}
 
 		// Webhooks (public but authenticated via signature)
-		r.POST("/api/webhooks/midtrans", paymentGatewayCtrl.HandleMidtransWebhook)
+		r.POST("/api/webhooks/midtrans", paymentGatewayCtrl.HandleWebhook)
 
 		products := protected.Group("/products")
 		{
@@ -331,11 +367,27 @@ func SetupRoutes(r *gin.Engine) {
 			roleCtrl.DeleteRole,
 		)
 
-		// Placeholder untuk fitur lain
-		protected.POST("/transactions",
-			middleware.PermissionMiddleware("manage_transactions"),
-			transactionCtrl.Create,
-		)
+		// Transactions
+		transactions := protected.Group("/transactions")
+		{
+			transactions.POST("",
+				middleware.PermissionMiddleware("manage_transactions"),
+				transactionCtrl.Create,
+			)
+			transactions.GET("",
+				middleware.PermissionMiddleware("view_transactions"),
+				transactionCtrl.GetList,
+			)
+			transactions.GET("/:id",
+				middleware.PermissionMiddleware("view_transactions"),
+				transactionCtrl.GetByID,
+			)
+			transactions.GET("/:id/receipt",
+				middleware.PermissionMiddleware("view_transactions"),
+				transactionCtrl.GenerateReceipt,
+			)
+		}
+
 		protected.POST("/payments",
 			middleware.PermissionMiddleware("manage_payments"),
 			paymentCtrl.Create,

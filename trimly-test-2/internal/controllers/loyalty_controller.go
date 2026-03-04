@@ -49,7 +49,7 @@ func (ctrl *LoyaltyController) GetBalance(c *gin.Context) {
 
 	balance, err := ctrl.loyaltyService.
 		WithDB(db).
-		GetBalance(uint(customerID))
+		GetBalance(claims.TenantID, uint(customerID))
 
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get loyalty balance"})
@@ -140,7 +140,7 @@ func (ctrl *LoyaltyController) RedeemPoints(c *gin.Context) {
 
 	err := ctrl.loyaltyService.
 		WithDB(db).
-		RedeemPoints(req.CustomerID, req.Points, claims.UserID, "REDEEM", "Points redeemed by staff")
+		RedeemPoints(claims.TenantID, req.CustomerID, req.Points, claims.UserID, "REDEEM", "Points redeemed by staff")
 
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
