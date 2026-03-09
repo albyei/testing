@@ -1,15 +1,21 @@
 package routes
 
 import (
+	"net/http"
 	"trimly/internal/common"
 	"trimly/internal/controllers"
 	"trimly/internal/middleware"
 	"trimly/internal/services"
+	"trimly/pkg/database"
 
 	"github.com/gin-gonic/gin"
 )
 
 func SetupRoutes(r *gin.Engine) {
+	// Get database and redis instances
+	db := database.DB
+	redis := database.Redis
+
 	// Initialize services
 	notificationService := services.NewNotificationService(nil) // DB from middleware
 	reportService := services.NewReportService(nil)
@@ -18,11 +24,22 @@ func SetupRoutes(r *gin.Engine) {
 	loyaltyService := services.NewLoyaltyService(nil)
 	paymentGatewayService := services.NewPaymentGatewayService(nil, nil)
 	notificationChannelService := services.NewNotificationChannelService(nil)
+	payrollService := services.NewPayrollService(nil)
+	schedulerService := services.NewSchedulerService(nil)
+
+	// Initialize feature gating and usage tracking services
+	var featureGatingSvc *services.FeatureGatingService
+	var usageTrackingSvc *services.UsageTrackingService
+
+	if db != nil {
+		featureGatingSvc = services.NewFeatureGatingService(db, redis)
+		usageTrackingSvc = services.NewUsageTrackingService(db, redis)
+	}
 
 	// Initialize controllers
 	authCtrl := &controllers.AuthController{}
-	branchCtrl := controllers.NewBranchController()
-	userCtrl := controllers.NewUserController()
+	branchCtrl := controllers.NewBranchController(featureGatingSvc, usageTrackingSvc)
+	userCtrl := controllers.NewUserController(usageTrackingSvc, nil) // securitySvc nil for now
 	barberChairCtrl := &controllers.BarberChairController{}
 	serviceCtrl := &controllers.ServiceController{}
 	productCtrl := &controllers.ProductController{}
@@ -38,14 +55,15 @@ func SetupRoutes(r *gin.Engine) {
 	shiftCtrl := &controllers.ShiftController{}
 	staffShiftCtrl := &controllers.StaffShiftController{}
 	roleCtrl := &controllers.RoleController{}
-	transactionCtrl := &controllers.TransactionController{
-		TransactionService: services.NewTransactionService(nil),
-	}
+	transactionCtrl := controllers.NewTransactionController(nil)
+	transactionService := services.NewTransactionService(nil)
 	loyaltyCtrl := controllers.NewLoyaltyController(loyaltyService)
-	cartCtrl := controllers.NewCartController(transactionCtrl.TransactionService)
+	cartCtrl := controllers.NewCartController(transactionService)
 	paymentGatewayCtrl := controllers.NewPaymentGatewayController(paymentGatewayService)
+	payrollCtrl := controllers.NewPayrollController(payrollService)
 	queueCtrl := controllers.NewQueueController(services.NewQueueService(nil), notificationChannelService)
 	superAdminCtrl := controllers.NewSuperAdminController()
+	schedulerCtrl := controllers.NewSchedulerController(schedulerService)
 
 	// Booking controller
 	bookingService := services.NewBookingService(nil, notificationChannelService)
@@ -265,12 +283,200 @@ func SetupRoutes(r *gin.Engine) {
 			reportCtrl.StockMovements,
 		)
 
+		// ===== NEW REPORTS (Track A) =====
+		// Sales & Revenue Reports
+		salesReports := protected.Group("/reports/sales")
+		{
+			salesReports.GET("",
+				middleware.PermissionMiddleware("view_reports"),
+				reportCtrl.GetSalesReport,
+			)
+		}
+		revenueReports := protected.Group("/reports/revenue")
+		{
+			revenueReports.GET("/branch",
+				middleware.PermissionMiddleware("view_reports"),
+				reportCtrl.GetRevenueByBranch,
+			)
+			revenueReports.GET("/service",
+				middleware.PermissionMiddleware("view_reports"),
+				reportCtrl.GetRevenueByService,
+			)
+			revenueReports.GET("/barber",
+				middleware.PermissionMiddleware("view_reports"),
+				reportCtrl.GetRevenueByBarber,
+			)
+		}
+		// Customer Reports
+		customerReports := protected.Group("/reports/customers")
+		{
+			customerReports.GET("/top",
+				middleware.PermissionMiddleware("view_reports"),
+				reportCtrl.GetTopCustomers,
+			)
+		}
+		// Booking Reports
+		bookingReports := protected.Group("/reports/bookings")
+		{
+			bookingReports.GET("/no-show",
+				middleware.PermissionMiddleware("view_reports"),
+				reportCtrl.GetNoShowReport,
+			)
+			bookingReports.GET("/conversion",
+				middleware.PermissionMiddleware("view_reports"),
+				reportCtrl.GetConversionRateReport,
+			)
+		}
+
+		// ===== PAYROLL (Track B) =====
+		payroll := protected.Group("/payroll")
+		{
+			// Commission Schemes
+			payroll.POST("/commission-schemes",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.CreateCommissionScheme,
+			)
+			payroll.GET("/commission-schemes",
+				middleware.PermissionMiddleware("view_reports"),
+				payrollCtrl.ListCommissionSchemes,
+			)
+			payroll.GET("/commission-schemes/:id",
+				middleware.PermissionMiddleware("view_reports"),
+				payrollCtrl.GetCommissionScheme,
+			)
+			payroll.PUT("/commission-schemes/:id",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.UpdateCommissionScheme,
+			)
+			payroll.DELETE("/commission-schemes/:id",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.DeleteCommissionScheme,
+			)
+
+			// Commission Calculations
+			payroll.POST("/commissions/calculate",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.CalculateCommission,
+			)
+			payroll.POST("/commissions",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.CreateEmployeeCommission,
+			)
+			payroll.GET("/commissions",
+				middleware.PermissionMiddleware("view_reports"),
+				payrollCtrl.ListCommissions,
+			)
+			payroll.PUT("/commissions/:id/approve",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.ApproveCommission,
+			)
+			payroll.PUT("/commissions/:id/pay",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.MarkCommissionPaid,
+			)
+
+			// Payroll Management
+			payroll.POST("/calculate",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.CalculatePayroll,
+			)
+			payroll.POST("/create",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.CreatePayroll,
+			)
+			payroll.PUT("/:id/approve",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.ApprovePayroll,
+			)
+			payroll.PUT("/:id/pay",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.PayPayroll,
+			)
+			payroll.GET("",
+				middleware.PermissionMiddleware("view_reports"),
+				payrollCtrl.ListPayrolls,
+			)
+
+			// Loan Management
+			payroll.POST("/loans",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.CreateLoan,
+			)
+			payroll.GET("/loans",
+				middleware.PermissionMiddleware("view_reports"),
+				payrollCtrl.ListLoans,
+			)
+			payroll.POST("/loans/:id/pay",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.PayLoanInstallment,
+			)
+
+			// Reimbursement Management
+			payroll.POST("/reimbursements",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.CreateReimbursement,
+			)
+			payroll.GET("/reimbursements",
+				middleware.PermissionMiddleware("view_reports"),
+				payrollCtrl.ListReimbursements,
+			)
+			payroll.PUT("/reimbursements/:id/approve",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.ApproveReimbursement,
+			)
+			payroll.PUT("/reimbursements/:id/pay",
+				middleware.PermissionMiddleware("manage_payroll"),
+				payrollCtrl.PayReimbursement,
+			)
+		}
+
+		// ===== SCHEDULER (Track C - Part 1) =====
+		scheduler := protected.Group("/scheduler")
+		{
+			scheduler.POST("/jobs",
+				middleware.PermissionMiddleware("manage_settings"),
+				schedulerCtrl.CreateJob,
+			)
+			scheduler.GET("/jobs",
+				middleware.PermissionMiddleware("view_settings"),
+				schedulerCtrl.ListJobs,
+			)
+			scheduler.GET("/jobs/:id",
+				middleware.PermissionMiddleware("view_settings"),
+				schedulerCtrl.GetJob,
+			)
+			scheduler.PUT("/jobs/:id",
+				middleware.PermissionMiddleware("manage_settings"),
+				schedulerCtrl.UpdateJob,
+			)
+			scheduler.DELETE("/jobs/:id",
+				middleware.PermissionMiddleware("manage_settings"),
+				schedulerCtrl.DeleteJob,
+			)
+			scheduler.POST("/jobs/:id/trigger",
+				middleware.PermissionMiddleware("manage_settings"),
+				schedulerCtrl.TriggerJob,
+			)
+			scheduler.GET("/jobs/:id/logs",
+				middleware.PermissionMiddleware("view_settings"),
+				schedulerCtrl.GetJobLogs,
+			)
+		}
+
 		// Loyalty Points
 		loyalty := protected.Group("/loyalty")
 		{
 			loyalty.GET("/balance", loyaltyCtrl.GetBalance)
 			loyalty.GET("/history", loyaltyCtrl.GetHistory)
 			loyalty.POST("/redeem", loyaltyCtrl.RedeemPoints)
+			// ===== LOYALTY TIER BENEFITS (Track C - Part 3) =====
+			loyalty.GET("/tiers/benefits", loyaltyCtrl.GetAllTierBenefits)
+			loyalty.GET("/tiers/discount", loyaltyCtrl.GetTierDiscount)
+			loyalty.POST("/birthdays/:customer_id/reward",
+				middleware.PermissionMiddleware("manage_loyalty"),
+				loyaltyCtrl.ProcessBirthdayReward,
+			)
+			loyalty.GET("/check-deposit-waiver", loyaltyCtrl.CheckCanBookWithoutDeposit)
 		}
 
 		// Cart
@@ -293,6 +499,9 @@ func SetupRoutes(r *gin.Engine) {
 			bookings.PATCH("/:id/status", bookingCtrl.UpdateBookingStatus)
 			bookings.POST("/:id/cancel", bookingCtrl.CancelBooking)
 			bookings.GET("/availability", bookingCtrl.CheckAvailability)
+			// ===== BOOKING ENHANCEMENTS (Track C - Part 4) =====
+			bookings.POST("/:id/reschedule", bookingCtrl.RescheduleBooking)
+			bookings.GET("/:id/available-slots", bookingCtrl.GetAvailableTimeSlots)
 		}
 
 		// Payment Gateway
@@ -386,20 +595,25 @@ func SetupRoutes(r *gin.Engine) {
 				middleware.PermissionMiddleware("view_transactions"),
 				transactionCtrl.GenerateReceipt,
 			)
+			// ===== TRANSACTION ENHANCEMENTS (Track C - Part 2) =====
+			transactions.PUT("/:id/void",
+				middleware.PermissionMiddleware("manage_transactions"),
+				transactionCtrl.VoidTransaction,
+			)
+			transactions.POST("/:id/refund",
+				middleware.PermissionMiddleware("manage_transactions"),
+				transactionCtrl.RefundTransaction,
+			)
 		}
 
 		protected.POST("/payments",
 			middleware.PermissionMiddleware("manage_payments"),
 			paymentCtrl.Create,
 		)
-		protected.GET("/reports/sales",
-			middleware.PermissionMiddleware("view_reports"),
-			reportCtrl.SalesReport,
-		)
 	}
 
 	// 404 handler
 	r.NoRoute(func(c *gin.Context) {
-		c.JSON(404, gin.H{"error": "Endpoint not found"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "Endpoint not found"})
 	})
 }
