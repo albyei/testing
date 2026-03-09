@@ -31,7 +31,7 @@ type RedisRepository interface {
 	// Sorted set operations (for rate limiting)
 	ZAdd(ctx context.Context, key string, score float64, member interface{}) error
 	ZRemRangeByScore(ctx context.Context, key, min, max string) error
-	ZRangeByScore(ctx context.Context, key, min, max string) []string
+	ZRangeByScore(ctx context.Context, key, min, max string) ([]string, error)
 	ZCard(ctx context.Context, key string) (int64, error)
 	ZRem(ctx context.Context, key string, members ...interface{}) error
 
@@ -120,9 +120,9 @@ func (r *redisRepository) HGetAll(ctx context.Context, key string) (map[string]s
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrRedisUnavailable, err)
 	}
-	if len(val) == 0 {
-		return nil, ErrKeyNotFound
-	}
+	// Redis HGetAll returns empty map for non-existent keys without error
+	// Returning empty map allows callers to distinguish between "key exists but empty"
+	// and "key doesn't exist" by checking map length if needed
 	return val, nil
 }
 
@@ -155,9 +155,12 @@ func (r *redisRepository) ZRemRangeByScore(ctx context.Context, key, min, max st
 	return nil
 }
 
-func (r *redisRepository) ZRangeByScore(ctx context.Context, key, min, max string) []string {
-	val, _ := r.client.ZRangeByScore(ctx, key, &redis.ZRangeBy{Min: min, Max: max}).Result()
-	return val
+func (r *redisRepository) ZRangeByScore(ctx context.Context, key, min, max string) ([]string, error) {
+	val, err := r.client.ZRangeByScore(ctx, key, &redis.ZRangeBy{Min: min, Max: max}).Result()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRedisUnavailable, err)
+	}
+	return val, nil
 }
 
 func (r *redisRepository) ZCard(ctx context.Context, key string) (int64, error) {
@@ -191,5 +194,8 @@ func (r *redisRepository) TTL(ctx context.Context, key string) (time.Duration, e
 }
 
 func (r *redisRepository) Ping(ctx context.Context) error {
-	return r.client.Ping(ctx).Err()
+	if err := r.client.Ping(ctx).Err(); err != nil {
+		return fmt.Errorf("%w: %v", ErrRedisUnavailable, err)
+	}
+	return nil
 }
