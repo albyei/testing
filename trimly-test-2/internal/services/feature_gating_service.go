@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"time"
 
-	"trimly/internal/models"
 	"trimly/pkg/cache"
 
 	"gorm.io/gorm"
