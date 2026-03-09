@@ -41,6 +41,9 @@ type RedisRepository interface {
 
 	// Health check
 	Ping(ctx context.Context) error
+
+	// Cleanup
+	Close() error
 }
 
 type redisRepository struct {
@@ -198,4 +201,8 @@ func (r *redisRepository) Ping(ctx context.Context) error {
 		return fmt.Errorf("%w: %v", ErrRedisUnavailable, err)
 	}
 	return nil
+}
+
+func (r *redisRepository) Close() error {
+	return r.client.Close()
 }
