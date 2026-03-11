@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"trimly/internal/common"
+	"trimly/internal/dto"
 	"trimly/internal/middleware"
 	"trimly/internal/services"
 
@@ -146,4 +147,155 @@ func (ctrl *ReportController) StockMovements(c *gin.Context) {
 
 func (ctrl *ReportController) SalesReport(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Sales report coming soon"})
+}
+// ===== SALES & REVENUE REPORTS =====
+
+// GetSalesReport returns sales report with breakdown
+func (ctrl *ReportController) GetSalesReport(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	var req dto.ReportRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	reportService := ctrl.reportService.WithDB(db)
+	result, err := reportService.GetSalesReport(claims.TenantID, &req)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": result})
+}
+
+// GetRevenueByBranch returns revenue breakdown by branch
+func (ctrl *ReportController) GetRevenueByBranch(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	var req dto.ReportRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	reportService := ctrl.reportService.WithDB(db)
+	result, err := reportService.GetRevenueByBranch(claims.TenantID, &req)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": result})
+}
+
+// GetRevenueByService returns revenue breakdown by service
+func (ctrl *ReportController) GetRevenueByService(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	var req dto.ReportRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	reportService := ctrl.reportService.WithDB(db)
+	result, err := reportService.GetRevenueByService(claims.TenantID, &req)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": result})
+}
+
+// GetRevenueByBarber returns revenue breakdown by barber
+func (ctrl *ReportController) GetRevenueByBarber(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	var req dto.ReportRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	reportService := ctrl.reportService.WithDB(db)
+	result, err := reportService.GetRevenueByBarber(claims.TenantID, &req)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": result})
+}
+
+// GetTopCustomers returns top customers report
+func (ctrl *ReportController) GetTopCustomers(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	var req dto.ReportRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	topNStr := c.DefaultQuery("top_n", "10")
+	topN, _ := strconv.Atoi(topNStr)
+
+	reportService := ctrl.reportService.WithDB(db)
+	result, err := reportService.GetTopCustomers(claims.TenantID, &req, topN)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": result})
+}
+
+// GetNoShowReport returns no-show report
+func (ctrl *ReportController) GetNoShowReport(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	var req dto.ReportRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	reportService := ctrl.reportService.WithDB(db)
+	result, err := reportService.GetNoShowReport(claims.TenantID, &req)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": result})
+}
+
+// GetConversionRateReport returns conversion rate analytics
+func (ctrl *ReportController) GetConversionRateReport(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	var req dto.ReportRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	reportService := ctrl.reportService.WithDB(db)
+	result, err := reportService.GetConversionRateReport(claims.TenantID, &req)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": result})
 }

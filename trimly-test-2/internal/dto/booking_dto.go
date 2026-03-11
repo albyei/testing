@@ -1,7 +1,5 @@
 package dto
 
-import "time"
-
 type CreateBookingRequest struct {
 	BranchID   uint   `json:"branch_id" binding:"required"`
 	BarberID   uint   `json:"barber_id" binding:"required"`
@@ -29,10 +27,10 @@ type BookingResponse struct {
 }
 
 type AvailabilityResponse struct {
-	BarberID   uint      `json:"barber_id"`
-	BarberName string    `json:"barber_name"`
-	Date       string    `json:"date"`
-	Slots      []Slot    `json:"slots"`
+	BarberID   uint   `json:"barber_id"`
+	BarberName string `json:"barber_name"`
+	Date       string `json:"date"`
+	Slots      []Slot `json:"slots"`
 }
 
 type Slot struct {
@@ -57,4 +55,15 @@ type BookingListRequest struct {
 	Status     string `form:"status"`
 	StartDate  string `form:"start_date"`
 	EndDate    string `form:"end_date"`
+}
+
+type RescheduleBookingRequest struct {
+	NewDateTime string `json:"new_date_time" binding:"required,datetime=2006-01-02 15:04"`
+	BarberID    *uint  `json:"barber_id"`
+	Reason      string `json:"reason"`
+}
+
+type AvailableSlotsRequest struct {
+	Date      string `form:"date" binding:"required,date=2006-01-02"`
+	BarberID  uint   `form:"barber_id" binding:"required"`
 }

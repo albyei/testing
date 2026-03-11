@@ -86,26 +86,26 @@ type PlatformUser struct {
 
 type SubscriptionPlan struct {
 	gorm.Model
-	UUID        string  `gorm:"type:varchar;uniqueIndex;not null" json:"uuid"`
-	Name        string  `gorm:"type:varchar;not null" json:"name"`
-	Description string  `gorm:"type:text" json:"description"`
+	UUID         string  `gorm:"type:varchar;uniqueIndex;not null" json:"uuid"`
+	Name         string  `gorm:"type:varchar;not null" json:"name"`
+	Description  string  `gorm:"type:text" json:"description"`
 	PriceMonthly float64 `gorm:"type:decimal;not null" json:"price_monthly"`
 	PriceYearly  float64 `gorm:"type:decimal;not null" json:"price_yearly"`
 	Status       string  `gorm:"type:varchar;default:'inactive'" json:"status"` // 'active' or 'inactive'
 
 	// Relasi
 	Features []PlanFeature `gorm:"foreignKey:PlanID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"features,omitempty"`
-	Tenants []Tenant      `gorm:"foreignKey:SubscriptionPlanID" json:"tenants,omitempty"`
+	Tenants  []Tenant      `gorm:"foreignKey:SubscriptionPlanID" json:"tenants,omitempty"`
 }
 
 type PlanFeature struct {
 	gorm.Model
-	PlanID      uint   `gorm:"not null;index" json:"plan_id"`
+	PlanID      uint              `gorm:"not null;index" json:"plan_id"`
 	Plan        *SubscriptionPlan `gorm:"foreignKey:PlanID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"plan,omitempty"`
-	FeatureKey  string `gorm:"type:varchar;not null" json:"feature_key"` // e.g., "branches", "staff", "analytics"
-	DisplayName string `gorm:"type:varchar;not null" json:"display_name"`
-	LimitValue  string `gorm:"type:text;not null" json:"limit_value"` // Can be "unlimited", "10", "true", etc.
-	LimitType   string `gorm:"type:varchar;not null" json:"limit_type"` // "integer", "boolean", "string"
+	FeatureKey  string            `gorm:"type:varchar;not null" json:"feature_key"` // e.g., "branches", "staff", "analytics"
+	DisplayName string            `gorm:"type:varchar;not null" json:"display_name"`
+	LimitValue  string            `gorm:"type:text;not null" json:"limit_value"`   // Can be "unlimited", "10", "true", etc.
+	LimitType   string            `gorm:"type:varchar;not null" json:"limit_type"` // "integer", "boolean", "string"
 }
 
 type Tenant struct {
@@ -300,6 +300,33 @@ type Payroll struct {
 	Status          string  `gorm:"type:varchar" json:"status"` // sekarang string
 }
 
+// --- SCHEDULER ---
+
+type ScheduledJob struct {
+	gorm.Model
+	TenantID   uint       `gorm:"not null;index" json:"tenant_id"`
+	Type       string     `gorm:"type:varchar;not null;index" json:"type"` // check_expiry_products, generate_daily_report, etc.
+	Name       string     `gorm:"type:varchar;not null" json:"name"`
+	CronExpr   string     `gorm:"type:varchar;not null" json:"cron_expression"`
+	Parameters string     `gorm:"type:text" json:"parameters"` // JSON string for job-specific parameters
+	IsActive   bool       `gorm:"default:true" json:"is_active"`
+	Status     string     `gorm:"type:varchar;default:'pending'" json:"status"` // pending, running, completed, failed
+	LastRunAt  *time.Time `json:"last_run_at,omitempty"`
+	NextRunAt  *time.Time `json:"next_run_at,omitempty"`
+}
+
+type JobExecutionLog struct {
+	gorm.Model
+	TenantID   uint       `gorm:"not null;index" json:"tenant_id"`
+	JobID      uint       `gorm:"not null;index" json:"job_id"`
+	JobType    string     `gorm:"type:varchar;not null" json:"job_type"`
+	Status     string     `gorm:"type:varchar;default:'running'" json:"status"` // running, completed, failed
+	StartedAt  time.Time  `gorm:"type:timestamp" json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	Output     string     `gorm:"type:text" json:"output"`
+	Error      string     `gorm:"type:text" json:"error,omitempty"`
+}
+
 // --- CATALOG & INVENTORY ---
 
 type Service struct {
@@ -348,46 +375,46 @@ type StockMovement struct {
 	ReferenceType  string
 	ReferenceID    uint
 	Note           string
-	SourceBranchID *uint  `json:"source_branch_id,omitempty"` // For transfers
-	DestBranchID   *uint  `json:"dest_branch_id,omitempty"`   // For transfers
+	SourceBranchID *uint `json:"source_branch_id,omitempty"` // For transfers
+	DestBranchID   *uint `json:"dest_branch_id,omitempty"`   // For transfers
 }
 
 // --- NOTIFICATIONS ---
 
 type Notification struct {
 	gorm.Model
-	TenantID  uint       `gorm:"not null;index"`
-	UserID    *uint      `gorm:"index"` // nil for broadcast/all staff
-	Type      string     `gorm:"type:varchar;not null"` // "low_stock", "expiry", "audit_variance"
-	Title     string     `gorm:"type:varchar;not null"`
-	Message   string     `gorm:"type:text"`
-	IsRead    bool       `gorm:"default:false"`
-	ReadAt    *time.Time
-	Metadata  string     `gorm:"type:text"` // JSON for related IDs (product_id, branch_id, etc.)
+	TenantID uint   `gorm:"not null;index"`
+	UserID   *uint  `gorm:"index"`                 // nil for broadcast/all staff
+	Type     string `gorm:"type:varchar;not null"` // "low_stock", "expiry", "audit_variance"
+	Title    string `gorm:"type:varchar;not null"`
+	Message  string `gorm:"type:text"`
+	IsRead   bool   `gorm:"default:false"`
+	ReadAt   *time.Time
+	Metadata string `gorm:"type:text"` // JSON for related IDs (product_id, branch_id, etc.)
 }
 
 // --- INVENTORY AUDIT ---
 
 type InventoryCount struct {
 	gorm.Model
-	TenantID   uint       `gorm:"not null;index"`
-	BranchID   uint       `gorm:"not null;index"`
-	CountDate  time.Time  `gorm:"type:date;not null"`
-	Status     string     `gorm:"type:varchar;default:'pending'"` // pending, completed
-	CountedBy  *uint      `gorm:"index"` // User who performed the count
-	ApprovedBy *uint      `gorm:"index"` // User who approved/rejected
+	TenantID   uint      `gorm:"not null;index"`
+	BranchID   uint      `gorm:"not null;index"`
+	CountDate  time.Time `gorm:"type:date;not null"`
+	Status     string    `gorm:"type:varchar;default:'pending'"` // pending, completed
+	CountedBy  *uint     `gorm:"index"`                          // User who performed the count
+	ApprovedBy *uint     `gorm:"index"`                          // User who approved/rejected
 	ApprovedAt *time.Time
-	Notes      string     `gorm:"type:text"`
+	Notes      string `gorm:"type:text"`
 }
 
 type InventoryCountDetail struct {
 	gorm.Model
 	InventoryCountID uint   `gorm:"not null;index"`
-	ProductID       uint   `gorm:"not null"`
+	ProductID        uint   `gorm:"not null"`
 	ExpectedStock    int    `gorm:"not null"`
 	ActualStock      int    `gorm:"not null"`
-	Variance        int    `gorm:"not null"` // Actual - Expected
-	Note            string `gorm:"type:text"`
+	Variance         int    `gorm:"not null"` // Actual - Expected
+	Note             string `gorm:"type:text"`
 }
 
 // --- TENANT SETTINGS ---
@@ -497,11 +524,11 @@ type LoyaltyTransaction struct {
 	gorm.Model
 	TenantID   uint   `gorm:"not null;index" json:"tenant_id"`
 	CustomerID uint   `gorm:"not null;index" json:"customer_id"`
-	UserID     uint   `gorm:"not null;index" json:"user_id"` // Staff who processed
+	UserID     uint   `gorm:"not null;index" json:"user_id"`     // Staff who processed
 	Type       string `gorm:"type:varchar;not null" json:"type"` // "earn", "redeem", "expiry", "adjustment"
-	Points     int    `gorm:"not null" json:"points"` // Positive for earn, negative for redeem
-	Balance    int    `gorm:"not null" json:"balance"` // Balance after transaction
-	Reference  string `gorm:"type:varchar" json:"reference"` // Transaction ID, etc.
+	Points     int    `gorm:"not null" json:"points"`            // Positive for earn, negative for redeem
+	Balance    int    `gorm:"not null" json:"balance"`           // Balance after transaction
+	Reference  string `gorm:"type:varchar" json:"reference"`     // Transaction ID, etc.
 	Note       string `gorm:"type:text" json:"note"`
 
 	// Relationships
@@ -526,9 +553,88 @@ type Booking struct {
 	ServiceID  uint      `gorm:"index" json:"service_id"`
 	DateTime   time.Time `gorm:"type:timestamp" json:"date_time"`
 	Status     string    `gorm:"type:varchar" json:"status"`
+	Notes      string    `gorm:"type:text" json:"notes"`
 
 	// Relationships
+	Branch   *Branch   `gorm:"foreignKey:BranchID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL" json:"branch,omitempty"`
+	User     *User     `gorm:"foreignKey:UserID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL" json:"user,omitempty"`
 	Customer *Customer `gorm:"foreignKey:CustomerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL" json:"customer,omitempty"`
+	Service  *Service  `gorm:"foreignKey:ServiceID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL" json:"service,omitempty"`
+}
+
+// QueueItem represents a customer waiting in queue for a service
+type QueueItem struct {
+	gorm.Model
+	TenantID   uint       `gorm:"not null;index" json:"tenant_id"`
+	BranchID   uint       `gorm:"not null;index" json:"branch_id"`
+	CustomerID uint       `gorm:"not null;index" json:"customer_id"`
+	ServiceID  uint       `gorm:"not null" json:"service_id"`
+	Position   int        `gorm:"not null;default:1" json:"position"`
+	Status     string     `gorm:"type:varchar;default:'waiting'" json:"status"` // waiting, serving, completed, skipped
+	JoinedAt   time.Time  `gorm:"type:timestamp;default:CURRENT_TIMESTAMP" json:"joined_at"`
+	ServedAt   *time.Time `json:"served_at,omitempty"`
+	Notes      string     `gorm:"type:text" json:"notes"`
+
+	// Relationships
+	Customer *Customer `gorm:"foreignKey:CustomerID" json:"customer,omitempty"`
+	Service  *Service  `gorm:"foreignKey:ServiceID" json:"service,omitempty"`
+	Branch   *Branch   `gorm:"foreignKey:BranchID" json:"branch,omitempty"`
+}
+
+// Hooks untuk QueueItem (isolation)
+func (q *QueueItem) BeforeCreate(tx *gorm.DB) error {
+	claims, ok := tx.Statement.Context.Value("claims").(*common.Claims)
+	if !ok || (q.TenantID != claims.TenantID && !claims.IsPlatform) {
+		return errors.New("tenant ID mismatch or missing claims")
+	}
+	return nil
+}
+
+// SyncQueue represents offline data that needs to be synchronized with the server
+type SyncQueue struct {
+	gorm.Model
+	TenantID      uint       `gorm:"not null;index" json:"tenant_id"`
+	BranchID      uint       `gorm:"not null;index" json:"branch_id"`
+	UserID        uint       `gorm:"not null;index" json:"user_id"`
+	EntityType    string     `gorm:"type:varchar;not null" json:"entity_type"` // "transaction", "booking", "inventory", etc.
+	EntityID      uint       `gorm:"not null" json:"entity_id"`
+	Operation     string     `gorm:"type:varchar;not null" json:"operation"`       // "create", "update", "delete"
+	Data          string     `gorm:"type:jsonb" json:"data"`                       // JSON data of entity
+	Status        string     `gorm:"type:varchar;default:'pending'" json:"status"` // pending, syncing, synced, failed
+	AttemptCount  int        `gorm:"default:0" json:"attempt_count"`
+	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
+	SyncedAt      *time.Time `json:"synced_at,omitempty"`
+	ErrorMessage  string     `gorm:"type:text" json:"error_message,omitempty"`
+}
+
+// SyncLog tracks version numbers for offline-first sync delta sync
+type SyncLog struct {
+	gorm.Model
+	TenantID   uint      `gorm:"not null;index" json:"tenant_id"`
+	BranchID   uint      `gorm:"not null;index" json:"branch_id"`
+	EntityType string    `gorm:"type:varchar;not null;index" json:"entity_type"`
+	Version    int64     `gorm:"not null;default:1" json:"version"` // Monotonic increasing version
+	Action     string    `gorm:"type:varchar" json:"action"`        // "push", "pull"
+	Timestamp  time.Time `gorm:"type:timestamp;default:CURRENT_TIMESTAMP" json:"timestamp"`
+	Data       string    `gorm:"type:jsonb" json:"data"`
+}
+
+// Hooks untuk SyncQueue (isolation)
+func (s *SyncQueue) BeforeCreate(tx *gorm.DB) error {
+	claims, ok := tx.Statement.Context.Value("claims").(*common.Claims)
+	if !ok || (s.TenantID != claims.TenantID && !claims.IsPlatform) {
+		return errors.New("tenant ID mismatch or missing claims")
+	}
+	return nil
+}
+
+// Hooks untuk SyncLog (isolation)
+func (s *SyncLog) BeforeCreate(tx *gorm.DB) error {
+	claims, ok := tx.Statement.Context.Value("claims").(*common.Claims)
+	if !ok || (s.TenantID != claims.TenantID && !claims.IsPlatform) {
+		return errors.New("tenant ID mismatch or missing claims")
+	}
+	return nil
 }
 
 func (p *Product) BeforeCreate(tx *gorm.DB) error {

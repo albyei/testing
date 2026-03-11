@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"net/http"
 	"strconv"
 	"time"
 	"trimly/internal/common"
@@ -215,4 +216,69 @@ func (ctrl *BookingController) CheckAvailability(c *gin.Context) {
 	}
 
 	c.JSON(200, gin.H{"data": response})
+}
+
+// ===== RESCHEDULE BOOKING =====
+
+// RescheduleBooking reschedules an existing booking to a new time
+func (ctrl *BookingController) RescheduleBooking(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	bookingIDStr := c.Param("id")
+	bookingID, _ := strconv.ParseUint(bookingIDStr, 10, 32)
+
+	var req dto.RescheduleBookingRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	bookingService := ctrl.bookingService.WithDB(db)
+	booking, err := bookingService.RescheduleBooking(claims.TenantID, uint(bookingID), &req)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Map to response
+	response := dto.BookingResponse{
+		ID:           booking.ID,
+		BranchID:     booking.BranchID,
+		BarberID:     booking.UserID,
+		CustomerID:   booking.CustomerID,
+		ServiceID:    booking.ServiceID,
+		DateTime:     booking.DateTime.Format("2006-01-02 15:04"),
+		Status:       booking.Status,
+		Notes:        booking.Notes,
+		CreatedAt:    booking.CreatedAt.Format("2006-01-02 15:04:05"),
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": response})
+}
+
+// GetAvailableTimeSlots returns available time slots for rescheduling
+func (ctrl *BookingController) GetAvailableTimeSlots(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	bookingIDStr := c.Param("id")
+	bookingID, _ := strconv.ParseUint(bookingIDStr, 10, 32)
+
+	var req dto.AvailableSlotsRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	date, _ := time.Parse("2006-01-02", req.Date)
+
+	bookingService := ctrl.bookingService.WithDB(db)
+	slots, err := bookingService.GetAvailableTimeSlotsForDate(claims.TenantID, uint(bookingID), req.BarberID, date)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": slots})
 }

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"trimly/internal/dto"
 	"trimly/internal/models"
+	"crypto/sha512"
+	"encoding/hex"
 	"trimly/pkg/midtrans"
 
 	"gorm.io/gorm"
@@ -31,10 +33,10 @@ func (s *PaymentGatewayService) WithDB(db *gorm.DB) *PaymentGatewayService {
 }
 
 // CreateDepositPayment creates a deposit payment for booking
-func (s *PaymentGatewayService) CreateDepositPayment(bookingID uint, amount float64) (*dto.PaymentGatewayResponse, error) {
-	// Get booking with customer details
+func (s *PaymentGatewayService) CreateDepositPayment(tenantID, bookingID uint, amount float64) (*dto.PaymentGatewayResponse, error) {
+	// Get booking with customer details and validate tenant
 	var booking models.Booking
-	if err := s.db.Preload("Customer").First(&booking, bookingID).Error; err != nil {
+	if err := s.db.Preload("Customer").Where("id = ? AND tenant_id = ?", bookingID, tenantID).First(&booking).Error; err != nil {
 		return nil, errors.New("booking not found")
 	}
 
@@ -76,7 +78,7 @@ func (s *PaymentGatewayService) CreateDepositPayment(bookingID uint, amount floa
 }
 
 // HandlePaymentNotification handles payment notification from Midtrans
-func (s *PaymentGatewayService) HandlePaymentNotification(notification map[string]interface{}) error {
+func (s *PaymentGatewayService) HandlePaymentNotification(tenantID uint, notification map[string]interface{}) error {
 	transactionID, ok := notification["transaction_id"].(string)
 	if !ok {
 		return errors.New("transaction_id is required")
@@ -91,6 +93,16 @@ func (s *PaymentGatewayService) HandlePaymentNotification(notification map[strin
 	var payment models.Payment
 	if err := s.db.Where("transaction_id = ?", transactionID).First(&payment).Error; err != nil {
 		return errors.New("payment not found")
+	}
+
+	// Validate payment belongs to tenant (for internal calls, not webhook)
+	if tenantID != 0 && payment.BookingID != nil {
+		var booking models.Booking
+		if err := s.db.Select("tenant_id").First(&booking, *payment.BookingID).Error; err == nil {
+			if booking.TenantID != tenantID {
+				return errors.New("payment does not belong to this tenant")
+			}
+		}
 	}
 
 	// Update payment status
@@ -148,4 +160,45 @@ func (s *PaymentGatewayService) ProcessRefund(paymentID uint) error {
 
 	payment.Status = "refunded"
 	return s.db.Save(&payment).Error
+}
+
+// VerifyWebhookSignature verifies the signature from Midtrans webhook
+func (s *PaymentGatewayService) VerifyWebhookSignature(notification map[string]interface{}, signatureKey string, receivedSignature string) bool {
+	// Get the order ID and status code from notification
+	orderID, ok := notification["order_id"].(string)
+	if !ok {
+		orderID, _ = notification["transaction_id"].(string)
+	}
+
+	statusCode, ok := notification["status_code"].(string)
+	if !ok {
+		statusCode = "200"
+	}
+
+	grossAmount, ok := notification["gross_amount"].(string)
+	if !ok {
+		grossAmount = "0"
+	}
+
+	// Build the signature string according to Midtrans documentation
+	// Format: SHA512(order_id + status_code + gross_amount + SERVER_KEY)
+	signatureString := fmt.Sprintf("%s%s%s%s", orderID, statusCode, grossAmount, signatureKey)
+
+	// Calculate SHA512 hash
+	hash := sha512.Sum512([]byte(signatureString))
+	calculatedSignature := hex.EncodeToString(hash[:])
+
+	// Compare with received signature
+	return calculatedSignature == receivedSignature
+}
+
+// HandlePaymentNotificationWithVerification handles payment notification with signature verification
+func (s *PaymentGatewayService) HandlePaymentNotificationWithVerification(tenantID uint, notification map[string]interface{}, signatureKey string, receivedSignature string) error {
+	// Verify signature first
+	if !s.VerifyWebhookSignature(notification, signatureKey, receivedSignature) {
+		return errors.New("invalid signature: webhook signature verification failed")
+	}
+
+	// If signature is valid, process the notification
+	return s.HandlePaymentNotification(tenantID, notification)
 }
