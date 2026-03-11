@@ -30,16 +30,23 @@ func SetupRoutes(r *gin.Engine) {
 	// Initialize feature gating and usage tracking services
 	var featureGatingSvc *services.FeatureGatingService
 	var usageTrackingSvc *services.UsageTrackingService
+	var securitySvc *services.SecurityService
 
 	if db != nil {
 		featureGatingSvc = services.NewFeatureGatingService(db, redis)
 		usageTrackingSvc = services.NewUsageTrackingService(db, redis)
+		securitySvc = services.NewSecurityService(redis)
 	}
 
+	// Initialize security middleware
+	rateLimitingMW := middleware.NewRateLimitingMiddleware(securitySvc)
+	accountLockoutMW := middleware.NewAccountLockoutMiddleware(securitySvc)
+	featureGatingMW := middleware.NewFeatureGatingMiddleware(featureGatingSvc)
+
 	// Initialize controllers
-	authCtrl := &controllers.AuthController{}
+	authCtrl := controllers.NewAuthController(securitySvc)
 	branchCtrl := controllers.NewBranchController(featureGatingSvc, usageTrackingSvc)
-	userCtrl := controllers.NewUserController(usageTrackingSvc, nil) // securitySvc nil for now
+	userCtrl := controllers.NewUserController(usageTrackingSvc, securitySvc)
 	barberChairCtrl := &controllers.BarberChairController{}
 	serviceCtrl := &controllers.ServiceController{}
 	productCtrl := &controllers.ProductController{}
@@ -86,6 +93,8 @@ func SetupRoutes(r *gin.Engine) {
 
 	// === PUBLIC ROUTES ===
 	public := r.Group("/api")
+	// Apply rate limiting to public endpoints (IP-based, more restrictive)
+	public.Use(rateLimitingMW.ByIP())
 	{
 		public.GET("/plans", superAdminCtrl.GetPublicPlans)
 		public.POST("/register", authCtrl.RegisterTenant)
@@ -96,7 +105,9 @@ func SetupRoutes(r *gin.Engine) {
 
 	// === PROTECTED ROUTES ===
 	protected := r.Group("/api/v1")
+	// Apply auth middleware and rate limiting to all protected routes
 	protected.Use(middleware.AuthMiddleware())
+	protected.Use(rateLimitingMW.ByToken())
 	{
 		// Auth & Profile
 		protected.GET("/me", func(c *gin.Context) {
@@ -105,7 +116,7 @@ func SetupRoutes(r *gin.Engine) {
 		})
 
 		// Branches
-		protected.POST("/branches", branchCtrl.Create)
+		protected.POST("/branches", featureGatingMW.CheckBranchLimit(), branchCtrl.Create)
 		protected.GET("/branches", branchCtrl.List)
 		protected.GET("/branches/:id", branchCtrl.Get)
 		protected.PATCH("/branches/:id", branchCtrl.Update)
@@ -115,7 +126,7 @@ func SetupRoutes(r *gin.Engine) {
 		// Users
 		protected.GET("/profile", userCtrl.GetProfile)
 		protected.GET("/users/:id", middleware.PermissionMiddleware("view_users"), userCtrl.Get)
-		protected.POST("/users", userCtrl.Create)
+		protected.POST("/users", featureGatingMW.CheckStaffLimit(), userCtrl.Create)
 		protected.PATCH("/users/:id", userCtrl.Update)
 		protected.DELETE("/users/:id", userCtrl.Delete)
 
