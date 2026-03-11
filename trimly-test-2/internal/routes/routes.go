@@ -47,6 +47,8 @@ func SetupRoutes(r *gin.Engine) {
 	authCtrl := controllers.NewAuthController(securitySvc)
 	branchCtrl := controllers.NewBranchController(featureGatingSvc, usageTrackingSvc)
 	userCtrl := controllers.NewUserController(usageTrackingSvc, securitySvc)
+	usageCtrl := controllers.NewUsageController(featureGatingSvc, usageTrackingSvc)
+	securityCtrl := controllers.NewSecurityController(securitySvc)
 	barberChairCtrl := &controllers.BarberChairController{}
 	serviceCtrl := &controllers.ServiceController{}
 	productCtrl := &controllers.ProductController{}
@@ -621,6 +623,61 @@ func SetupRoutes(r *gin.Engine) {
 			middleware.PermissionMiddleware("manage_payments"),
 			paymentCtrl.Create,
 		)
+	}
+
+	// ===== ADMIN ROUTES (Protected with RBAC) =====
+	// These routes require proper permissions for administrative operations
+	admin := protected.Group("/admin")
+	{
+		// Usage Management Routes
+		usageRoutes := admin.Group("/tenants")
+		{
+			usageRoutes.GET("/:id/usage",
+				middleware.PermissionMiddleware("view_reports"),
+				usageCtrl.GetTenantUsage,
+			)
+			usageRoutes.POST("/:id/limits/refresh",
+				middleware.PermissionMiddleware("manage_settings"),
+				usageCtrl.RefreshTenantLimits,
+			)
+			usageRoutes.POST("/:id/usage/sync",
+				middleware.PermissionMiddleware("manage_settings"),
+				usageCtrl.SyncTenantUsage,
+			)
+			usageRoutes.GET("/usage/summary",
+				middleware.PermissionMiddleware("view_reports"),
+				usageCtrl.GetAllTenantsUsage,
+			)
+		}
+
+		// Security Management Routes
+		securityRoutes := admin.Group("/security")
+		{
+			securityRoutes.GET("/rate-limits",
+				middleware.PermissionMiddleware("view_settings"),
+				securityCtrl.GetRateLimits,
+			)
+			securityRoutes.GET("/locked-accounts",
+				middleware.PermissionMiddleware("view_settings"),
+				securityCtrl.GetLockedAccounts,
+			)
+			securityRoutes.POST("/accounts/unlock",
+				middleware.PermissionMiddleware("manage_settings"),
+				securityCtrl.UnlockAccount,
+			)
+			securityRoutes.GET("/accounts/:email/lockout",
+				middleware.PermissionMiddleware("view_settings"),
+				securityCtrl.GetAccountLockoutInfo,
+			)
+			securityRoutes.GET("/rate-limit/:identifier",
+				middleware.PermissionMiddleware("view_settings"),
+				securityCtrl.GetRateLimitInfo,
+			)
+			securityRoutes.GET("/stats",
+				middleware.PermissionMiddleware("view_settings"),
+				securityCtrl.GetSecurityStats,
+			)
+		}
 	}
 
 	// 404 handler
