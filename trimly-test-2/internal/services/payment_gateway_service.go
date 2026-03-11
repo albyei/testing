@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"trimly/internal/dto"
 	"trimly/internal/models"
+	"crypto/sha512"
+	"encoding/hex"
 	"trimly/pkg/midtrans"
 
 	"gorm.io/gorm"
@@ -158,4 +160,45 @@ func (s *PaymentGatewayService) ProcessRefund(paymentID uint) error {
 
 	payment.Status = "refunded"
 	return s.db.Save(&payment).Error
+}
+
+// VerifyWebhookSignature verifies the signature from Midtrans webhook
+func (s *PaymentGatewayService) VerifyWebhookSignature(notification map[string]interface{}, signatureKey string, receivedSignature string) bool {
+	// Get the order ID and status code from notification
+	orderID, ok := notification["order_id"].(string)
+	if !ok {
+		orderID, _ = notification["transaction_id"].(string)
+	}
+
+	statusCode, ok := notification["status_code"].(string)
+	if !ok {
+		statusCode = "200"
+	}
+
+	grossAmount, ok := notification["gross_amount"].(string)
+	if !ok {
+		grossAmount = "0"
+	}
+
+	// Build the signature string according to Midtrans documentation
+	// Format: SHA512(order_id + status_code + gross_amount + SERVER_KEY)
+	signatureString := fmt.Sprintf("%s%s%s%s", orderID, statusCode, grossAmount, signatureKey)
+
+	// Calculate SHA512 hash
+	hash := sha512.Sum512([]byte(signatureString))
+	calculatedSignature := hex.EncodeToString(hash[:])
+
+	// Compare with received signature
+	return calculatedSignature == receivedSignature
+}
+
+// HandlePaymentNotificationWithVerification handles payment notification with signature verification
+func (s *PaymentGatewayService) HandlePaymentNotificationWithVerification(tenantID uint, notification map[string]interface{}, signatureKey string, receivedSignature string) error {
+	// Verify signature first
+	if !s.VerifyWebhookSignature(notification, signatureKey, receivedSignature) {
+		return errors.New("invalid signature: webhook signature verification failed")
+	}
+
+	// If signature is valid, process the notification
+	return s.HandlePaymentNotification(tenantID, notification)
 }

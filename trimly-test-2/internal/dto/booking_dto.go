@@ -56,3 +56,14 @@ type BookingListRequest struct {
 	StartDate  string `form:"start_date"`
 	EndDate    string `form:"end_date"`
 }
+
+type RescheduleBookingRequest struct {
+	NewDateTime string `json:"new_date_time" binding:"required,datetime=2006-01-02 15:04"`
+	BarberID    *uint  `json:"barber_id"`
+	Reason      string `json:"reason"`
+}
+
+type AvailableSlotsRequest struct {
+	Date      string `form:"date" binding:"required,date=2006-01-02"`
+	BarberID  uint   `form:"barber_id" binding:"required"`
+}

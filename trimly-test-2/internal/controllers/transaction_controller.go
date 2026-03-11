@@ -181,3 +181,51 @@ func (ctrl *TransactionController) GenerateReceipt(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"data": receipt})
 }
+
+// ===== REFUND & VOID =====
+
+// VoidTransaction voids a transaction and restores inventory
+func (ctrl *TransactionController) VoidTransaction(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	transactionIDStr := c.Param("id")
+	transactionID, _ := strconv.ParseUint(transactionIDStr, 10, 32)
+
+	var req dto.VoidRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	transactionService := ctrl.TransactionService.WithDB(db)
+	if err := transactionService.VoidTransaction(claims.TenantID, uint(transactionID), claims.UserID, req.Reason); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Transaction voided successfully"})
+}
+
+// RefundTransaction processes a refund for a transaction
+func (ctrl *TransactionController) RefundTransaction(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	transactionIDStr := c.Param("id")
+	transactionID, _ := strconv.ParseUint(transactionIDStr, 10, 32)
+
+	var req dto.RefundRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	transactionService := ctrl.TransactionService.WithDB(db)
+	if err := transactionService.RefundTransaction(claims.TenantID, uint(transactionID), claims.UserID, req); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Refund processed successfully"})
+}

@@ -300,6 +300,33 @@ type Payroll struct {
 	Status          string  `gorm:"type:varchar" json:"status"` // sekarang string
 }
 
+// --- SCHEDULER ---
+
+type ScheduledJob struct {
+	gorm.Model
+	TenantID   uint       `gorm:"not null;index" json:"tenant_id"`
+	Type       string     `gorm:"type:varchar;not null;index" json:"type"` // check_expiry_products, generate_daily_report, etc.
+	Name       string     `gorm:"type:varchar;not null" json:"name"`
+	CronExpr   string     `gorm:"type:varchar;not null" json:"cron_expression"`
+	Parameters string     `gorm:"type:text" json:"parameters"` // JSON string for job-specific parameters
+	IsActive   bool       `gorm:"default:true" json:"is_active"`
+	Status     string     `gorm:"type:varchar;default:'pending'" json:"status"` // pending, running, completed, failed
+	LastRunAt  *time.Time `json:"last_run_at,omitempty"`
+	NextRunAt  *time.Time `json:"next_run_at,omitempty"`
+}
+
+type JobExecutionLog struct {
+	gorm.Model
+	TenantID   uint       `gorm:"not null;index" json:"tenant_id"`
+	JobID      uint       `gorm:"not null;index" json:"job_id"`
+	JobType    string     `gorm:"type:varchar;not null" json:"job_type"`
+	Status     string     `gorm:"type:varchar;default:'running'" json:"status"` // running, completed, failed
+	StartedAt  time.Time  `gorm:"type:timestamp" json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	Output     string     `gorm:"type:text" json:"output"`
+	Error      string     `gorm:"type:text" json:"error,omitempty"`
+}
+
 // --- CATALOG & INVENTORY ---
 
 type Service struct {

@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"trimly/internal/common"
@@ -148,4 +149,91 @@ func (ctrl *LoyaltyController) RedeemPoints(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Points redeemed successfully"})
+}
+
+// ===== TIER BENEFITS =====
+
+// GetAllTierBenefits returns benefits for all loyalty tiers
+func (ctrl *LoyaltyController) GetAllTierBenefits(c *gin.Context) {
+	loyaltyService := ctrl.loyaltyService
+
+	benefits := loyaltyService.GetAllTierBenefits()
+
+	c.JSON(http.StatusOK, gin.H{"data": benefits})
+}
+
+// GetTierDiscount returns discount percentage for a customer
+func (ctrl *LoyaltyController) GetTierDiscount(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	customerIDStr := c.Query("customer_id")
+	if customerIDStr == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "customer_id is required"})
+		return
+	}
+
+	customerID, err := strconv.ParseUint(customerIDStr, 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid customer_id"})
+		return
+	}
+
+	loyaltyService := ctrl.loyaltyService.WithDB(db)
+	discountPercent, err := loyaltyService.GetTierDiscount(claims.TenantID, uint(customerID))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"discount_percent": discountPercent,
+		"message": fmt.Sprintf("Customer gets %.0f%% discount", discountPercent),
+	})
+}
+
+// ProcessBirthdayReward processes birthday reward points for a customer
+func (ctrl *LoyaltyController) ProcessBirthdayReward(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	customerIDStr := c.Param("customer_id")
+	customerID, _ := strconv.ParseUint(customerIDStr, 10, 32)
+
+	loyaltyService := ctrl.loyaltyService.WithDB(db)
+	if err := loyaltyService.ProcessBirthdayReward(claims.TenantID, uint(customerID), claims.UserID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Birthday reward processed successfully"})
+}
+
+// CheckCanBookWithoutDeposit checks if customer can book without deposit
+func (ctrl *LoyaltyController) CheckCanBookWithoutDeposit(c *gin.Context) {
+	claims := c.MustGet(middleware.CurrentUserKey).(*common.Claims)
+	db := middleware.GetDB(c)
+
+	customerIDStr := c.Query("customer_id")
+	if customerIDStr == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "customer_id is required"})
+		return
+	}
+
+	customerID, err := strconv.ParseUint(customerIDStr, 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid customer_id"})
+		return
+	}
+
+	loyaltyService := ctrl.loyaltyService.WithDB(db)
+	canBookWithoutDeposit, err := loyaltyService.CheckCanBookWithoutDeposit(claims.TenantID, uint(customerID))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"can_book_without_deposit": canBookWithoutDeposit,
+	})
 }

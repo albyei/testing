@@ -303,3 +303,146 @@ func (s *BookingService) GetAvailability(barberID uint, date time.Time) ([]dto.S
 
 	return slots, nil
 }
+
+// ===== RESCHEDULE BOOKING =====
+
+// RescheduleBooking reschedules an existing booking to a new time
+func (s *BookingService) RescheduleBooking(tenantID, bookingID uint, req *dto.RescheduleBookingRequest) (*models.Booking, error) {
+	// Get existing booking
+	var booking models.Booking
+	if err := s.db.Where("id = ? AND tenant_id = ?", bookingID, tenantID).Preload("Service").First(&booking).Error; err != nil {
+		return nil, errors.New("booking not found")
+	}
+
+	// Check if booking can be rescheduled (only pending or confirmed)
+	if booking.Status != "pending" && booking.Status != "confirmed" {
+		return nil, errors.New("only pending or confirmed bookings can be rescheduled")
+	}
+
+	// Parse new datetime
+	newDateTime, err := time.Parse("2006-01-02 15:04", req.NewDateTime)
+	if err != nil {
+		return nil, errors.New("invalid datetime format, use YYYY-MM-DD HH:MM")
+	}
+
+	// Don't allow rescheduling to the same time
+	if newDateTime.Equal(booking.DateTime) {
+		return nil, errors.New("new time is the same as current booking time")
+	}
+
+	// Don't allow rescheduling to past time
+	if newDateTime.Before(time.Now()) {
+		return nil, errors.New("cannot reschedule to past time")
+	}
+
+	// Check if barber change is requested
+	if req.BarberID != nil && *req.BarberID != booking.UserID {
+		// Validate new barber
+		var barber models.User
+		if err := s.db.Where("id = ? AND tenant_id = ?", *req.BarberID, tenantID).First(&barber).Error; err != nil {
+			return nil, errors.New("new barber not found")
+		}
+		booking.UserID = *req.BarberID
+	}
+
+	// Calculate end time for new booking
+	endTime := newDateTime.Add(time.Duration(booking.Service.DurationMinutes) * time.Minute)
+
+	// Check for conflicts at new time
+	barberID := booking.UserID
+	conflicts, err := s.CheckConflict(barberID, newDateTime, endTime)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(conflicts) > 0 {
+		return nil, errors.New("barber is not available at the requested time")
+	}
+
+	// Update booking
+	oldDateTime := booking.DateTime
+	booking.DateTime = newDateTime
+
+	// Add notes about reschedule
+	oldTimeStr := oldDateTime.Format("2006-01-02 15:04")
+	newTimeStr := newDateTime.Format("2006-01-02 15:04")
+	rescheduleNote := fmt.Sprintf("Rescheduled from %s to %s. Reason: %s", oldTimeStr, newTimeStr, req.Reason)
+	if booking.Notes != "" {
+		booking.Notes = booking.Notes + "\n" + rescheduleNote
+	} else {
+		booking.Notes = rescheduleNote
+	}
+
+	if err := s.db.Save(&booking).Error; err != nil {
+		return nil, err
+	}
+
+	// Send notification about reschedule
+	if s.notificationService != nil && booking.CustomerID > 0 {
+		s.notificationService.CreateNotification(tenantID, &booking.CustomerID, "booking",
+			"Booking Rescheduled", fmt.Sprintf("Your booking has been rescheduled from %s to %s", oldTimeStr, newTimeStr),
+			map[string]interface{}{"booking_id": booking.ID})
+	}
+
+	return &booking, nil
+}
+
+// GetAvailableTimeSlotsForDate returns available time slots for rescheduling
+func (s *BookingService) GetAvailableTimeSlotsForDate(tenantID, bookingID, barberID uint, date time.Time) ([]dto.Slot, error) {
+	// Get booking to check service duration
+	var booking models.Booking
+	if err := s.db.Where("id = ? AND tenant_id = ?", bookingID, tenantID).Preload("Service").First(&booking).Error; err != nil {
+		return nil, errors.New("booking not found")
+	}
+
+	// Validate barber
+	var barber models.User
+	if err := s.db.Where("id = ? AND tenant_id = ?", barberID, tenantID).First(&barber).Error; err != nil {
+		return nil, errors.New("barber not found")
+	}
+
+	if barber.BranchID == nil {
+		return nil, errors.New("barber is not assigned to a branch")
+	}
+
+	// Get branch operating hours
+	var branch models.Branch
+	if err := s.db.Where("id = ?", *barber.BranchID).First(&branch).Error; err != nil {
+		return nil, errors.New("branch not found")
+	}
+
+	// Parse branch hours
+	openHour, _ := time.Parse("15:04", branch.OpenTime)
+	closingHour, _ := time.Parse("15:04", branch.CloseTime)
+
+	openingHour := openHour.Hour()
+	closingHourHour := closingHour.Hour()
+	if closingHourHour == 0 {
+		closingHourHour = 21
+	}
+	if openingHour == 0 {
+		openingHour = 9
+	}
+
+	serviceDuration := time.Duration(booking.Service.DurationMinutes) * time.Minute
+
+	var slots []dto.Slot
+	startDate := time.Date(date.Year(), date.Month(), date.Day(), openingHour, 0, 0, 0, time.Local)
+
+	for currentDate := startDate; currentDate.Hour() < closingHourHour; {
+		slotEnd := currentDate.Add(serviceDuration)
+
+		// Check availability
+		available, _ := s.CheckAvailability(barberID, currentDate, slotEnd)
+
+		slots = append(slots, dto.Slot{
+			StartTime: currentDate.Format("15:04"),
+			EndTime:   slotEnd.Format("15:04"),
+			Available: available,
+		})
+
+		currentDate = slotEnd.Add(30 * time.Minute) // Add 30 min gap between slots
+	}
+
+	return slots, nil
+}

@@ -1,3 +1,4 @@
+
 package services
 
 import (
@@ -34,7 +35,7 @@ func (s *NotificationService) CreateLowStockAlert(db *gorm.DB, tenantID, product
 	var existing models.Notification
 	err := db.Where("tenant_id = ? AND type = ? AND created_at > ?",
 		tenantID, "low_stock", time.Now().Add(-24*time.Hour)).
-		Where("metadata LIKE ?", fmt.Sprintf(`"product_id":%%d`, productID)).
+		Where("metadata LIKE ?", fmt.Sprintf(`"product_id":%d`, productID)).
 		First(&existing).Error
 
 	if err == nil {
@@ -89,7 +90,7 @@ func (s *NotificationService) CreateExpiryAlert(db *gorm.DB, tenantID, productID
 	var existing models.Notification
 	err := db.Where("tenant_id = ? AND type = ? AND is_read = false",
 		tenantID, "expiry").
-		Where("metadata LIKE ?", fmt.Sprintf(`"product_id":%%d`, productID)).
+		Where("metadata LIKE ?", fmt.Sprintf(`"product_id":%d`, productID)).
 		First(&existing).Error
 
 	if err == nil {

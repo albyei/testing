@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"time"
 	"trimly/internal/dto"
 	"trimly/internal/models"
 
@@ -219,6 +220,202 @@ func (s *LoyaltyService) RedeemPoints(tenantID, customerID uint, points int, use
 	if err := tx.Create(&trans).Error; err != nil {
 		tx.Rollback()
 		return err
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// ===== TIER BENEFITS =====
+
+// TierBenefits represents benefits for each tier
+type TierBenefits struct {
+	Tier           string  `json:"tier"`
+	PointsRequired  int     `json:"points_required"`
+	DiscountPercent float64 `json:"discount_percent"`
+	BirthdayReward int     `json:"birthday_reward"`
+	FreeServices   int     `json:"free_services"` // Number of free services per year
+	PriorityBooking bool    `json:"priority_booking"` // Can book without deposit
+}
+
+// GetTierBenefits returns benefits for a specific tier
+func (s *LoyaltyService) GetTierBenefits(tier string) *TierBenefits {
+	benefits := map[string]TierBenefits{
+		"Silver": {
+			Tier:           "Silver",
+			PointsRequired:  TierSilver,
+			DiscountPercent: 0,
+			BirthdayReward:  500,
+			FreeServices:   0,
+			PriorityBooking: false,
+		},
+		"Gold": {
+			Tier:           "Gold",
+			PointsRequired:  TierGold,
+			DiscountPercent: 5,
+			BirthdayReward:  1000,
+			FreeServices:   1,
+			PriorityBooking: false,
+		},
+		"Platinum": {
+			Tier:           "Platinum",
+			PointsRequired:  TierPlatinum,
+			DiscountPercent: 10,
+			BirthdayReward:  2000,
+			FreeServices:   3,
+			PriorityBooking: true,
+		},
+	}
+
+	if b, ok := benefits[tier]; ok {
+		return &b
+	}
+	// Return a copy of the Silver tier benefits as default
+	silver := benefits["Silver"]
+	return &silver
+}
+
+// GetAllTierBenefits returns benefits for all tiers
+func (s *LoyaltyService) GetAllTierBenefits() []TierBenefits {
+	return []TierBenefits{
+		*s.GetTierBenefits("Silver"),
+		*s.GetTierBenefits("Gold"),
+		*s.GetTierBenefits("Platinum"),
+	}
+}
+
+// GetTierDiscount returns the discount percentage for a customer based on their tier
+func (s *LoyaltyService) GetTierDiscount(tenantID, customerID uint) (float64, error) {
+	var customer models.Customer
+	if err := s.db.Where("id = ? AND tenant_id = ?", customerID, tenantID).First(&customer).Error; err != nil {
+		return 0, errors.New("customer not found")
+	}
+
+	balance, err := s.GetCustomerBalance(customerID)
+	if err != nil {
+		return 0, err
+	}
+
+	benefits := s.GetTierBenefits(s.GetTier(balance))
+	return benefits.DiscountPercent, nil
+}
+
+// ApplyTierDiscount applies tier-based discount to a price
+func (s *LoyaltyService) ApplyTierDiscount(tenantID, customerID uint, originalPrice float64) (float64, float64, error) {
+	if customerID == 0 {
+		return originalPrice, 0, nil
+	}
+
+	discountPercent, err := s.GetTierDiscount(tenantID, customerID)
+	if err != nil {
+		return originalPrice, 0, nil
+	}
+
+	discountAmount := originalPrice * (discountPercent / 100)
+	finalPrice := originalPrice - discountAmount
+
+	return finalPrice, discountAmount, nil
+}
+
+// GetCustomerBalance returns the current balance for a customer
+func (s *LoyaltyService) GetCustomerBalance(customerID uint) (int, error) {
+	var latestTrans models.LoyaltyTransaction
+	if err := s.db.Where("customer_id = ?", customerID).
+		Order("created_at DESC").
+		First(&latestTrans).Error; err != nil {
+		return 0, nil
+	}
+	return latestTrans.Balance, nil
+}
+
+// CheckCanBookWithoutDeposit checks if customer can book without deposit based on tier
+func (s *LoyaltyService) CheckCanBookWithoutDeposit(tenantID, customerID uint) (bool, error) {
+	var customer models.Customer
+	if err := s.db.Where("id = ? AND tenant_id = ?", customerID, tenantID).First(&customer).Error; err != nil {
+		return false, errors.New("customer not found")
+	}
+
+	balance, err := s.GetCustomerBalance(customerID)
+	if err != nil {
+		return false, nil
+	}
+
+	benefits := s.GetTierBenefits(s.GetTier(balance))
+	return benefits.PriorityBooking, nil
+}
+
+// ProcessBirthdayReward processes birthday reward points for a customer
+func (s *LoyaltyService) ProcessBirthdayReward(tenantID, customerID, processedBy uint) error {
+	var customer models.Customer
+	if err := s.db.Where("id = ? AND tenant_id = ?", customerID, tenantID).First(&customer).Error; err != nil {
+		return errors.New("customer not found")
+	}
+
+	balance, err := s.GetCustomerBalance(customerID)
+	if err != nil {
+		return err
+	}
+
+	benefits := s.GetTierBenefits(s.GetTier(balance))
+
+	now := time.Now()
+	yearStart := time.Date(now.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
+
+	var recentBirthdayReward models.LoyaltyTransaction
+	if err := s.db.Where("customer_id = ? AND type = ? AND created_at >= ?",
+		customerID, models.LoyaltyTypeEarn, yearStart).First(&recentBirthdayReward).Error; err == nil {
+		return errors.New("birthday reward already given this year")
+	}
+
+	return s.EarnPoints(tenantID, customerID, benefits.BirthdayReward, processedBy, "birthday_reward", "Birthday reward points")
+}
+
+// AdjustLoyaltyPoints adjusts loyalty points (for refunds, adjustments, etc.)
+func (s *LoyaltyService) AdjustLoyaltyPoints(tenantID, customerID uint, points int, transType, reference, note string, userID uint) error {
+	tx := s.db.Begin()
+	defer func() {
+		if r := recover(); r != nil {
+			tx.Rollback()
+		}
+	}()
+
+	var customer models.Customer
+	if err := tx.Where("id = ? AND tenant_id = ?", customerID, tenantID).First(&customer).Error; err != nil {
+		tx.Rollback()
+		return errors.New("customer not found")
+	}
+
+	var balance int
+	var latestTrans models.LoyaltyTransaction
+	if err := tx.Where("customer_id = ?", customerID).
+		Order("created_at DESC").
+		First(&latestTrans).Error; err == nil {
+		balance = latestTrans.Balance
+	}
+
+	newBalance := balance + points
+
+	trans := models.LoyaltyTransaction{
+		TenantID:   customer.TenantID,
+		CustomerID: customerID,
+		UserID:     userID,
+		Type:       transType,
+		Points:     points,
+		Balance:    newBalance,
+		Reference:  reference,
+		Note:       note,
+	}
+
+	if err := tx.Create(&trans).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	customer.Status = s.GetTier(newBalance)
+	if err := tx.Save(&customer).Error; err != nil {
 	}
 
 	if err := tx.Commit().Error; err != nil {
