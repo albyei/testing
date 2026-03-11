@@ -43,7 +43,7 @@ type LockoutInfo struct {
 }
 
 // SecurityService handles rate limiting and account lockout
-type SecurityService {
+type SecurityService struct {
 	redis   cache.RedisRepository
 	config  SecurityConfig
 }
@@ -76,7 +76,7 @@ func (s *SecurityService) CheckRateLimit(ctx context.Context, identifier string,
 	// Clean up old entries outside the window
 	key := fmt.Sprintf("rate_limit:%s", identifier)
 	minScore := fmt.Sprintf("%d", windowStart.UnixMilli())
-	maxScore := fmt.Sprintf("%d", now.UnixMilli())
+	_ = fmt.Sprintf("%d", now.UnixMilli())
 
 	if err := s.redis.ZRemRangeByScore(ctx, key, "0", minScore); err != nil {
 		// Fail open on Redis errors - allow request to continue
@@ -328,7 +328,7 @@ func (s *SecurityService) ResetFailedLoginAttempts(ctx context.Context, email st
 // GetLockoutInfo returns lockout information for an account
 func (s *SecurityService) GetLockoutInfo(ctx context.Context, email string) (*LockoutInfo, error) {
 	failedKey := fmt.Sprintf("failed_login:%s", email)
-	lockoutKey := fmt.Sprintf("account_lockout:%s", email)
+	_ = fmt.Sprintf("account_lockout:%s", email)
 
 	// Check for active lockout first
 	isLocked, lockoutInfo, err := s.IsAccountLocked(ctx, email)

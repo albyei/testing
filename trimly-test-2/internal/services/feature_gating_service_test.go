@@ -2,6 +2,9 @@ package services_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -28,7 +31,14 @@ func NewMockRedisRepo() *MockRedisRepo {
 }
 
 func (m *MockRedisRepo) Set(ctx context.Context, key string, value interface{}, expiration time.Duration) error {
-	m.data[key] = value.(string)
+	switch v := value.(type) {
+	case string:
+		m.data[key] = v
+	case []byte:
+		m.data[key] = string(v)
+	default:
+		m.data[key] = fmt.Sprintf("%v", v)
+	}
 	return nil
 }
 
@@ -62,7 +72,18 @@ func (m *MockRedisRepo) HSet(ctx context.Context, key, field string, value inter
 	if m.hashData[key] == nil {
 		m.hashData[key] = make(map[string]string)
 	}
-	m.hashData[key][field] = value.(string)
+	switch v := value.(type) {
+	case string:
+		m.hashData[key][field] = v
+	case []byte:
+		m.hashData[key][field] = string(v)
+	case int, int64:
+		m.hashData[key][field] = fmt.Sprintf("%d", v)
+	case float64:
+		m.hashData[key][field] = fmt.Sprintf("%f", v)
+	default:
+		m.hashData[key][field] = fmt.Sprintf("%v", v)
+	}
 	return nil
 }
 
@@ -95,8 +116,20 @@ func (m *MockRedisRepo) HIncrBy(ctx context.Context, key, field string, incr int
 	if m.hashData[key] == nil {
 		m.hashData[key] = make(map[string]string)
 	}
-	// Mock implementation - just return the increment value
-	return incr, nil
+	// Get current value or default to 0
+	currentStr := m.hashData[key][field]
+	current := int64(0)
+	if currentStr != "" {
+		var err error
+		current, err = strconv.ParseInt(currentStr, 10, 64)
+		if err != nil {
+			current = 0
+		}
+	}
+	// Increment and store new value
+	newValue := current + incr
+	m.hashData[key][field] = fmt.Sprintf("%d", newValue)
+	return newValue, nil
 }
 
 func (m *MockRedisRepo) ZAdd(ctx context.Context, key string, score float64, member interface{}) error {
@@ -179,8 +212,6 @@ func TestFeatureGatingService_HasFeatureAccess(t *testing.T) {
 
 // TestFeatureGatingService_CanCreateBranch tests the CanCreateBranch method
 func TestFeatureGatingService_CanCreateBranch(t *testing.T) {
-	mockRepo := NewMockRedisRepo()
-
 	tests := []struct {
 		name           string
 		maxBranches    int
@@ -215,13 +246,25 @@ func TestFeatureGatingService_CanCreateBranch(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			mockRepo := NewMockRedisRepo()
 			svc := services.NewFeatureGatingService(nil, mockRepo)
 
 			// Set up mock data
 			tenantID := uint(1)
-			cacheKey := "tenant_usage:1"
+
+			// Set tenant limits in cache
+			limits := services.TenantLimits{
+				MaxBranches: tt.maxBranches,
+				MaxStaff:    3,
+				Features:    []services.Feature{services.FeatureQueueManagement},
+			}
+			limitsJSON, _ := json.Marshal(limits)
+			cacheKeyLimits := fmt.Sprintf("tenant_limits:%d", tenantID)
+			mockRepo.Set(context.Background(), cacheKeyLimits, limitsJSON, 5*time.Minute)
+
+			// Set current count in mock
 			if tt.maxBranches > 0 {
-				// Set current count in mock
+				cacheKey := "tenant_usage:1"
 				mockRepo.HSet(context.Background(), cacheKey, "branch_count", tt.currentCount)
 			}
 
@@ -240,8 +283,6 @@ func TestFeatureGatingService_CanCreateBranch(t *testing.T) {
 
 // TestFeatureGatingService_CanCreateStaff tests the CanCreateStaff method
 func TestFeatureGatingService_CanCreateStaff(t *testing.T) {
-	mockRepo := NewMockRedisRepo()
-
 	tests := []struct {
 		name           string
 		maxStaff       int
@@ -276,13 +317,25 @@ func TestFeatureGatingService_CanCreateStaff(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			mockRepo := NewMockRedisRepo()
 			svc := services.NewFeatureGatingService(nil, mockRepo)
 
 			// Set up mock data
 			tenantID := uint(1)
-			cacheKey := "tenant_usage:1"
+
+			// Set tenant limits in cache
+			limits := services.TenantLimits{
+				MaxBranches: 1,
+				MaxStaff:    tt.maxStaff,
+				Features:    []services.Feature{services.FeatureQueueManagement},
+			}
+			limitsJSON, _ := json.Marshal(limits)
+			cacheKeyLimits := fmt.Sprintf("tenant_limits:%d", tenantID)
+			mockRepo.Set(context.Background(), cacheKeyLimits, limitsJSON, 5*time.Minute)
+
+			// Set current count in mock
 			if tt.maxStaff > 0 {
-				// Set current count in mock
+				cacheKey := "tenant_usage:1"
 				mockRepo.HSet(context.Background(), cacheKey, "staff_count", tt.currentCount)
 			}
 
@@ -326,7 +379,7 @@ func TestFeatureGatingService_RefreshTenantLimits(t *testing.T) {
 	tenantID := uint(1)
 
 	// First, cache some limits
-	limits, err := svc.GetTenantLimits(context.Background(), tenantID)
+	_, err := svc.GetTenantLimits(context.Background(), tenantID)
 	require.NoError(t, err)
 
 	// Verify limits were cached

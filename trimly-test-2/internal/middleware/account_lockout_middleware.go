@@ -157,7 +157,7 @@ func (m *AccountLockoutMiddleware) CheckAndRecordLogin() gin.HandlerFunc {
 		if status == http.StatusOK {
 			// Get claims from context to verify this was a successful login
 			if claims, exists := c.Get(CurrentUserKey); exists {
-				if userClaims, ok := claims.(*common.Claims); ok {
+				if _, ok := claims.(*common.Claims); ok {
 					// Record successful login - we need the email
 					// The email was stored in context as "login_email"
 					if email, exists := c.Get("login_email"); exists {

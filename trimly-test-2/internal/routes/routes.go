@@ -40,7 +40,7 @@ func SetupRoutes(r *gin.Engine) {
 
 	// Initialize security middleware
 	rateLimitingMW := middleware.NewRateLimitingMiddleware(securitySvc)
-	accountLockoutMW := middleware.NewAccountLockoutMiddleware(securitySvc)
+	_ = middleware.NewAccountLockoutMiddleware(securitySvc)
 	featureGatingMW := middleware.NewFeatureGatingMiddleware(featureGatingSvc)
 
 	// Initialize controllers
